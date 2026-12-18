@@ -16,7 +16,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -27,23 +27,59 @@ jobs:
         with:
           packages: ''
 
-      - name: Install required SDK packages
+      - name: Install Android SDK packages
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
 
-      - name: Extract project
+      - name: Extract SURI project
         run: |
-          unzip SURI-Android-v1.0-mobile-build.zip -d source
+          mkdir -p source
+          unzip -o SURI-Android-v1.0-mobile-build.zip -d source
 
-      - name: Build APK
-        uses: gradle/gradle-build-action@v3
-        with:
-          gradle-version: "8.9"
-          arguments: -p source/SURI-Android --no-daemon assembleDebug
+          echo "Files extracted:"
+          find source -maxdepth 5 -type f | head -100
 
-      - name: Upload APK
+      - name: Locate Gradle project
+        id: locate
+        run: |
+          PROJECT_FILE=$(find source -type f \
+            \( -name "settings.gradle.kts" -o -name "settings.gradle" \) \
+            | head -n 1)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: Gradle settings file not found!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+
+          echo "Project found: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Build SURI APK
+        run: |
+          gradle -p "${{ steps.locate.outputs.project_dir }}" \
+            --no-daemon \
+            assembleDebug
+
+      - name: Verify APK
+        run: |
+          APK=$(find "${{ steps.locate.outputs.project_dir }}" \
+            -type f -name "app-debug.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated!"
+            exit 1
+          fi
+
+          echo "APK generated successfully:"
+          ls -lh "$APK"
+
+      - name: Upload SURI APK
         uses: actions/upload-artifact@v4
         with:
           name: SURI-debug-APK
-          path: source/SURI-Android/app/build/outputs/apk/debug/app-debug.apk
+          path: source/**/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 7
