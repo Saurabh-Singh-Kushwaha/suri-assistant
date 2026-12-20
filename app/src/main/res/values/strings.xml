@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SURI</string>
+    <string name="notif_title">SURI is listening</string>
+    <string name="notif_text">Say the wake phrase, then your command. Tap to open, or use Stop.</string>
+    <string name="notif_channel">suri</string>
+    <string name="a11y_description">Lets SURI press back, home and recents, and paste the clipboard into the focused text field. It does not read or store screen content.</string>
+</resources>
