@@ -22,7 +22,6 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
-import android.view.WindowManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -63,7 +62,7 @@ class AssistantService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        chip = OverlayChip(getSystemService(WindowManager::class.java))
+        chip = OverlayChip(this)
         tts = TextToSpeech(this) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) tts?.language = java.util.Locale.getDefault()

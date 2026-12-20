@@ -15,7 +15,8 @@ import android.widget.TextView
  * A tiny non-interactive chip drawn over every app while S.U.R.I.
  * listens / thinks — the "assistant without opening the app" feedback.
  */
-class OverlayChip(private val wm: WindowManager) {
+class OverlayChip(private val ctx: android.content.Context) {
+    private val wm: WindowManager = ctx.getSystemService(WindowManager::class.java)
     private var view: TextView? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -27,7 +28,7 @@ class OverlayChip(private val wm: WindowManager) {
     @SuppressLint("InflateParams")
     private fun showNow(text: String) {
         hideNow()
-        val tv = TextView(wm.context)
+        val tv = TextView(ctx)
         tv.text = text
         tv.textSize = 15f
         tv.typeface = Typeface.DEFAULT_BOLD
