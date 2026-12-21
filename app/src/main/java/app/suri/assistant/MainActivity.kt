@@ -4,207 +4,377 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
-import android.net.Uri
-import android.os.Build
+import android.graphics.Typeface
 import android.os.Bundle
-import android.provider.Settings
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.text.InputType
+import android.text.util.Linkify
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 
-/**
- * Setup + enrollment UI. Everything is built in code (no layout XML).
- *
- * Enrollment = the kit's enroll.py, natively: 4 spoken sentences captured
- * with AudioRecord → VoicePrint.enroll → saved locally AND pushed into
- * the Termux kit (voice_lock.json) via the RUN_COMMAND bridge.
- */
+/** The chat: type or talk; see what SURI heard and what it answers. */
 class MainActivity : Activity() {
-    private val sentences = listOf(
-        "Hey Suri, what is my battery right now?",
-        "Mujhe torch on karna hai, Suri.",
-        "Open YouTube and search for some music.",
-        "Aaj ka mausam kaisa hai, mere dost?",
-    )
-    private val captureSeconds = 3
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var list: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var input: EditText
+    private lateinit var mic: TextView
     private lateinit var status: TextView
-    @Volatile private var enrolling = false
+    private lateinit var speakBtn: TextView
+    private lateinit var speaker: Speaker
+
+    private var recognizer: SpeechRecognizer? = null
+    private var listening = false
+    private var liveBubble: TextView? = null
+    private var thinking: View? = null
+    private var speakReplies = true
+
+    private val onMsg: (Msg) -> Unit = { m -> ui.post { addBubble(m) } }
+
+    // ---- UI construction ---------------------------------------------------------
+    private fun dp(v: Int) = Ui.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val layout = LinearLayout(this).apply {
+        ChatStore.init(this)
+        speaker = Speaker(this)
+
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(Ui.BG)
         }
 
-        // NOTE: addView(view, Int) means *index*, not margin — the original
-        // passed pixel values there and crashed on launch. Use real margins.
-        fun lp(bottom: Int) = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = bottom }
+        // header
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(8), dp(10))
+        }
+        header.addView(TextView(this).apply { text = "👻"; textSize = 30f })
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "SURI"; textSize = 20f; setTextColor(Ui.TEXT)
+            typeface = Typeface.DEFAULT_BOLD; letterSpacing = 0.12f
+        })
+        status = TextView(this).apply { textSize = 12f; setTextColor(Ui.MINT); text = "● ready" }
+        titleCol.addView(status)
+        header.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        speakBtn = iconButton("🔊", "Toggle spoken replies") {
+            speakReplies = !speakReplies
+            speakBtn.text = if (speakReplies) "🔊" else "🔇"
+            if (!speakReplies) speaker.stop()
+        }
+        header.addView(speakBtn)
+        header.addView(iconButton("⚙", "Setup") {
+            startActivity(Intent(this, SetupActivity::class.java))
+        })
+        root.addView(header)
 
-        val title = TextView(this).apply {
-            text = "👻 SURI"
-            textSize = 24f
+        // messages
+        list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+        }
+        scroll = ScrollView(this).apply { addView(list); isVerticalScrollBarEnabled = false }
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // quick chips
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        for (c in listOf("Torch on", "Torch off", "Battery", "What time is it",
+            "Weather in Delhi", "Who is Albert Einstein", "12 times 7", "Open YouTube")) {
+            chipRow.addView(TextView(this).apply {
+                text = c; textSize = 13f; setTextColor(Ui.TEXT)
+                contentDescription = "Suggestion: $c"
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                background = Ui.round(Ui.SURFACE, dp(18).toFloat(), Ui.PINK_DIM, dp(1))
+                setOnClickListener { send(c) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
+        }
+        root.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; addView(chipRow)
+        })
+
+        // input bar
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(10))
+        }
+        input = EditText(this).apply {
+            hint = "Message SURI…"
+            setHintTextColor(Ui.MUTED); setTextColor(Ui.TEXT); textSize = 16f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setSingleLine(true)
+            background = Ui.round(Ui.SURFACE, dp(24).toFloat())
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_SEND) { sendFromInput(); true } else false
+            }
+        }
+        bar.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        mic = circleButton("🎙", "Microphone", Ui.SURFACE) { toggleVoice() }
+        bar.addView(mic, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) })
+        bar.addView(circleButton("➤", "Send", Ui.PINK) { sendFromInput() },
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) })
+        root.addView(bar)
+
+        setContentView(root)
+        if (ChatStore.all().isEmpty()) {
+            ChatStore.add(Msg(false, "Hi, I'm SURI 👻\nType below or tap 🎙 and talk. " +
+                "Try “torch on”, “weather in Delhi” or “who is Albert Einstein”."))
+        }
+    }
+
+    private fun iconButton(t: String, desc: String, onClick: () -> Unit) =
+        TextView(this).apply {
+            text = t; textSize = 22f; gravity = Gravity.CENTER
+            contentDescription = desc
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { onClick() }
+        }
+
+    private fun circleButton(t: String, desc: String, color: Int, onClick: () -> Unit) =
+        TextView(this).apply {
+            text = t; textSize = 20f; gravity = Gravity.CENTER
+            setTextColor(Ui.TEXT)
+            contentDescription = desc
+            background = Ui.round(color, dp(24).toFloat())
+            setOnClickListener { onClick() }
+        }
+
+    // ---- lifecycle -----------------------------------------------------------------
+    override fun onStart() {
+        super.onStart()
+        list.removeAllViews()
+        for (m in ChatStore.all()) addBubble(m)
+        ChatStore.listen(onMsg)
+    }
+
+    override fun onStop() {
+        ChatStore.unlisten(onMsg)
+        stopVoice()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        speaker.shutdown()
+        super.onDestroy()
+    }
+
+    // ---- messages ----------------------------------------------------------------------
+    private fun addBubble(m: Msg) {
+        val tv = TextView(this).apply {
+            text = m.text; textSize = 16f; setTextColor(Ui.TEXT)
+            setLineSpacing(0f, 1.1f)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.82).toInt()
+            background = Ui.bubble(if (m.fromUser) Ui.PINK else Ui.BOT,
+                dp(18).toFloat(), dp(4).toFloat(), m.fromUser)
+            setTextIsSelectable(true)
+            if (!m.fromUser) {
+                Linkify.addLinks(this, Linkify.WEB_URLS)
+                setLinkTextColor(Ui.MINT)
+            }
+        }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+            gravity = if (m.fromUser) Gravity.END else Gravity.START
+        }
+        list.addView(tv, lp)
+        scrollDown()
+    }
+
+    private fun note(text: String) {
+        val tv = TextView(this).apply {
+            this.text = text; textSize = 12f; setTextColor(Ui.MUTED)
             gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
-        status = TextView(this).apply { textSize = 15f }
-        layout.addView(title, lp(pad))
-        layout.addView(status, lp(pad * 2))
-
-        fun button(label: String, action: () -> Unit) =
-            Button(this).apply { text = label; setOnClickListener { action() } }
-
-        layout.addView(button("1. Grant microphone + notifications", {
-            val perms = ArrayList<String>()
-            perms.add(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= 33) {
-                perms.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            // Termux bridge permission (dialog only if Termux is installed)
-            perms.add("com.termux.permission.RUN_COMMAND")
-            requestPermissions(perms.toTypedArray(), 1)
-        }), lp(pad / 2))
-        layout.addView(button("2. Allow draw-over-apps", {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")))
-        }), lp(pad / 2))
-        layout.addView(button("3. Allow Write Settings (brightness)", {
-            startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                Uri.parse("package:$packageName")))
-        }), lp(pad / 2))
-        layout.addView(button("4. Enable accessibility (paste, back/home)", {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }), lp(pad / 2))
-        layout.addView(button("Enroll my voice (4 sentences, ~30 s)", {
-            enroll()
-        }), lp(pad / 2))
-        layout.addView(button("Start listening", {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                == PackageManager.PERMISSION_GRANTED) {
-                startForegroundService(Intent(this, AssistantService::class.java))
-                Toast.makeText(this, "S.U.R.I. listening", Toast.LENGTH_SHORT)
-                    .show()
-            } else {
-                Toast.makeText(this, "Microphone permission first",
-                    Toast.LENGTH_SHORT).show()
-            }
-        }), lp(pad / 2))
-        layout.addView(button("Stop listening", {
-            stopService(Intent(this, AssistantService::class.java))
-        }), lp(pad / 2))
-
-        val scroll = ScrollView(this)
-        scroll.addView(layout)
-        setContentView(scroll)
-        refreshStatus()
+        list.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT))
+        scrollDown()
     }
 
-    override fun onResume() {
-        super.onResume()
-        refreshStatus()
+    private fun scrollDown() { scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+
+    private fun setStatus(s: String, color: Int = Ui.MINT) {
+        status.text = "● $s"; status.setTextColor(color)
     }
 
-    private fun refreshStatus() {
-        val p = getSharedPreferences("suri", MODE_PRIVATE)
-            .getString("print", null)?.let { VoicePrint.printFromJson(it) }
-        status.text = if (p == null) {
-            "Not enrolled — listening stays off until you enroll your " +
-                "voice. Do it once, ~30 s."
-        } else {
-            ("Voice-lock ON · threshold %.2f · pitch %s Hz · print stored " +
-                "here and sent to the Termux kit.").format(p.threshold,
-                    p.pitch?.toInt()?.toString() ?: "?")
+    // ---- sending -----------------------------------------------------------------------
+    private fun sendFromInput() {
+        val t = input.text.toString()
+        input.setText("")
+        send(t)
+    }
+
+    private fun send(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        ChatStore.add(Msg(true, t))
+        showThinking()
+        Actions.handle(this, t) { reply ->
+            ui.post {
+                hideThinking()
+                ChatStore.add(Msg(false, reply))
+                if (speakReplies) speaker.speak(reply)
+            }
         }
     }
 
-    private fun enroll() {
+    private fun showThinking() {
+        hideThinking()
+        setStatus("thinking…", Ui.PINK)
+        val tv = TextView(this).apply {
+            text = "…"; textSize = 18f; setTextColor(Ui.MUTED)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = Ui.bubble(Ui.BOT, dp(18).toFloat(), dp(4).toFloat(), false)
+        }
+        list.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        thinking = tv
+        scrollDown()
+    }
+
+    private fun hideThinking() {
+        thinking?.let { list.removeView(it) }
+        thinking = null
+        if (!listening) setStatus("ready")
+    }
+
+    // ---- voice ---------------------------------------------------------------------------
+    private fun toggleVoice() { if (listening) stopVoice() else startVoice() }
+
+    private fun startVoice() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "Microphone permission first", Toast.LENGTH_SHORT).show()
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
             return
         }
-        if (AssistantService.running) {
-            Toast.makeText(this, "Pehle 'Stop listening' dabao — mic busy hai.",
-                Toast.LENGTH_LONG).show()
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            note("Speech recognition isn't available on this phone. " +
+                "Install or enable the Google app, then try again.")
             return
         }
-        if (enrolling) return
-        enrolling = true
-        Thread {
-            val samples = ArrayList<ShortArray>()
-            for ((i, line) in sentences.withIndex()) {
-                val n = i + 1
-                // the sentence stays on screen (a toast vanishes too fast)
-                runOnUiThread {
-                    status.text = "[$n/4] Starting in 3 s — read ALOUD:\n\n\"$line\""
-                }
-                Thread.sleep(3000)
-                runOnUiThread {
-                    status.text = "[$n/4] 🎙 Speak now…\n\n\"$line\""
-                }
-                val pcm = capture(captureSeconds)
-                if (pcm != null) samples.add(pcm)
-            }
-            val print = VoicePrint.enroll(samples)
-            enrolling = false
-            runOnUiThread {
-                if (print == null) {
-                    refreshStatus()
-                    Toast.makeText(this,
-                        "Need at least 2 good clips — try again somewhere quiet.",
-                        Toast.LENGTH_LONG).show()
-                } else {
-                    getSharedPreferences("suri", MODE_PRIVATE).edit()
-                        .putString("print", VoicePrint.printToJson(print)).apply()
-                    Bridge.sendPrint(this, VoicePrint.printToJson(print))
-                    refreshStatus()
-                    Toast.makeText(this,
-                        "Voice-print saved — replies now pitch-matched to you.",
-                        Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
+        stopService(Intent(this, AssistantService::class.java))   // free the mic
+        speaker.stop()
+        try {
+            val r = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = r
+            r.setRecognitionListener(listener)
+            r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            })
+            setListening(true)
+        } catch (e: Exception) {
+            note("Couldn't start the microphone: ${e.message ?: e.javaClass.simpleName}")
+            setListening(false)
+        }
     }
 
-    private fun capture(seconds: Int): ShortArray? {
-        val total = seconds * VoicePrint.SR
-        val buf = ShortArray(total)
-        val minBuf = AudioRecord.getMinBufferSize(VoicePrint.SR,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = try {
-            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                VoicePrint.SR, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, total * 2))
-        } catch (e: Exception) {
-            return null
+    private fun stopVoice() {
+        try { recognizer?.cancel(); recognizer?.destroy() } catch (e: Exception) { }
+        recognizer = null
+        removeLive()
+        setListening(false)
+    }
+
+    private fun setListening(on: Boolean) {
+        listening = on
+        mic.background = Ui.round(if (on) Ui.PINK else Ui.SURFACE, dp(24).toFloat())
+        mic.text = if (on) "■" else "🎙"
+        if (on) setStatus("listening…", Ui.PINK) else setStatus("ready")
+    }
+
+    private fun removeLive() {
+        liveBubble?.let { list.removeView(it) }
+        liveBubble = null
+    }
+
+    private fun showLive(text: String) {
+        val tv = liveBubble ?: TextView(this).apply {
+            textSize = 16f; setTextColor(Ui.TEXT)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.82).toInt()
+            background = Ui.bubble(Ui.PINK_DIM, dp(18).toFloat(), dp(4).toFloat(), true)
+            list.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6); gravity = Gravity.END
+            })
+            liveBubble = this
         }
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            rec.release()
-            return null
+        tv.text = text
+        scrollDown()
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) { ui.post { setStatus("listening… speak now", Ui.PINK) } }
+        override fun onPartialResults(p: Bundle?) {
+            val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            if (!t.isNullOrBlank()) ui.post { showLive(t) }
         }
-        var read = 0
-        try {
-            rec.startRecording()
-            while (read < total) {
-                val n = rec.read(buf, read, minOf(1600, total - read))
-                if (n <= 0) break
-                read += n
+        override fun onResults(results: Bundle?) {
+            val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            ui.post {
+                removeLive(); setListening(false)
+                try { recognizer?.destroy() } catch (e: Exception) { }
+                recognizer = null
+                if (t.isNullOrBlank()) note("I didn't catch that — tap 🎙 and try again.")
+                else send(t)
             }
-        } catch (e: Exception) {
-            read = 0
-        } finally {
-            try { rec.stop() } catch (e: Exception) { /* fine */ }
-            rec.release()
         }
-        return if (read > VoicePrint.SR / 2) buf.copyOf(read) else null
+        override fun onError(error: Int) {
+            ui.post {
+                removeLive(); setListening(false)
+                try { recognizer?.destroy() } catch (e: Exception) { }
+                recognizer = null
+                note(when (error) {
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH ->
+                        "I didn't hear anything — tap 🎙 and try again."
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        "Voice needs internet on this phone — check your connection."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                        "Microphone permission is off — allow it in ⚙ setup."
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "The mic is busy — try again in a second."
+                    SpeechRecognizer.ERROR_AUDIO -> "Audio problem — is another app using the mic?"
+                    else -> "Voice error ($error) — you can still type."
+                })
+            }
+        }
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        if (code == 7 && res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) startVoice()
+        else if (code == 7) note("Microphone permission denied — you can still type to SURI.")
     }
 }

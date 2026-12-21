@@ -22,6 +22,9 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Unit tests (command understanding, calculator, web parsing)
+        run: gradle -p . testDebugUnitTest --no-daemon
+
       - name: Build debug APK
         run: gradle -p . assembleDebug --no-daemon
 
@@ -30,3 +33,35 @@ jobs:
         with:
           name: SURI-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+  smoke:
+    # Installs the APK on a real Android emulator and chats with it.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: SURI-debug-apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run smoke test on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install -r app-debug.apk
+            python3 ci/smoke.py
