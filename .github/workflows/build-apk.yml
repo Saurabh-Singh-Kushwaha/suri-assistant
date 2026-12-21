@@ -44,6 +44,7 @@ jobs:
               -in app/release.keystore.enc -out app/release.keystore \
               -pass env:SURI_KEY_PASS
             echo "REAL_KEY=1" >> "$GITHUB_ENV"
+            echo "SURI_KEY_PASS=$SURI_KEY_PASS" >> "$GITHUB_ENV"
             echo "Using the real SURI release key."
           else
             echo "::warning::Secret SURI_KEY_PASS is not set - building a throwaway-signed release only to self-test. NOT for the store."
@@ -55,8 +56,6 @@ jobs:
           fi
 
       - name: Build release APK and AAB
-        env:
-          SURI_KEY_PASS: ${{ secrets.SURI_KEY_PASS }}
         run: gradle -p . assembleRelease bundleRelease --no-daemon
 
       - name: Verify release is signed and NOT debuggable
