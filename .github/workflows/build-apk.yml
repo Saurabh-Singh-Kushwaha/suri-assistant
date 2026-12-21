@@ -34,6 +34,56 @@ jobs:
           name: SURI-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
+      # ---- Store-ready RELEASE build (not debuggable, signed with YOUR key) ----
+      - name: Prepare release key
+        env:
+          SURI_KEY_PASS: ${{ secrets.SURI_KEY_PASS }}
+        run: |
+          if [ -n "$SURI_KEY_PASS" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+              -in app/release.keystore.enc -out app/release.keystore \
+              -pass env:SURI_KEY_PASS
+            echo "REAL_KEY=1" >> "$GITHUB_ENV"
+            echo "Using the real SURI release key."
+          else
+            echo "::warning::Secret SURI_KEY_PASS is not set - building a throwaway-signed release only to self-test. NOT for the store."
+            TP=throwaway123456
+            keytool -genkeypair -keystore app/release.keystore -storetype PKCS12 \
+              -storepass $TP -keypass $TP -alias suri -keyalg RSA -keysize 2048 \
+              -validity 30 -dname "CN=throwaway"
+            echo "SURI_KEY_PASS=$TP" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build release APK and AAB
+        env:
+          SURI_KEY_PASS: ${{ secrets.SURI_KEY_PASS }}
+        run: gradle -p . assembleRelease bundleRelease --no-daemon
+
+      - name: Verify release is signed and NOT debuggable
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=app/build/outputs/apk/release/app-release.apk
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verifies|Signer #1 certificate (DN|SHA-256)|Number of signers"
+          if "$BT/aapt2" dump badging "$APK" | grep -q "application-debuggable"; then
+            echo "::error::Release APK is still debuggable"; exit 1
+          fi
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package:|application-label:'"
+          echo "OK: release APK is signed and not debuggable"
+
+      - name: Upload release APK (store upload)
+        if: env.REAL_KEY == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SURI-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload release AAB (store upload)
+        if: env.REAL_KEY == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SURI-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+
   smoke:
     # Installs the APK on a real Android emulator and chats with it.
     needs: build

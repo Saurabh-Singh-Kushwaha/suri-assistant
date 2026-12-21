@@ -11,8 +11,8 @@ android {
         applicationId "app.suri.ai"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "2.0"
     }
 
     // A fixed debug key (committed on purpose; it is NOT a secret) so every
@@ -26,9 +26,27 @@ android {
         }
     }
 
+    // Release signing: the private key comes from the environment (set by
+    // CI from an encrypted file + one GitHub secret). Never committed in plain.
+    def suriPass = System.getenv("SURI_KEY_PASS")
+    def suriStore = file(System.getenv("SURI_KEYSTORE") ?: "release.keystore")
+    def haveReleaseKey = suriPass && suriStore.exists()
+    if (haveReleaseKey) {
+        signingConfigs {
+            release {
+                storeFile suriStore
+                storePassword suriPass
+                keyAlias (System.getenv("SURI_KEY_ALIAS") ?: "suri")
+                keyPassword suriPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            debuggable false
+            if (haveReleaseKey) signingConfig signingConfigs.release
         }
     }
 
