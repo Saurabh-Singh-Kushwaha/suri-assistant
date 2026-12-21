@@ -11,11 +11,29 @@ def adb(*a, check=True):
     r = subprocess.run(["adb", "shell", *a], capture_output=True, text=True)
     return r.stdout
 
-def dump():
+def _dump_once():
     adb("uiautomator", "dump", "/sdcard/ui.xml")
     xml = adb("cat", "/sdcard/ui.xml")
     xml = xml[xml.find("<?xml"):] if "<?xml" in xml else xml
     return ET.fromstring(xml)
+
+def dump():
+    """UI dump that also clicks away emulator ANR pop-ups ("System UI isn't
+    responding"), which are common on slow CI machines and not app bugs."""
+    for _ in range(6):
+        try:
+            root = _dump_once()
+        except ET.ParseError:
+            time.sleep(1); continue
+        ts = [n.get("text") or "" for n in root.iter("node")]
+        if any("isn't responding" in t or "keeps stopping" in t for t in ts) and \
+                not any(PKG in (n.get("package") or "") for n in root.iter("node")):
+            for n in root.iter("node"):
+                if (n.get("text") or "") in ("Wait", "Close app"):
+                    x, y = center(n); adb("input", "tap", str(x), str(y)); break
+            time.sleep(2); continue
+        return root
+    return _dump_once()
 
 def texts(root):
     out = []
@@ -83,8 +101,10 @@ def check(msg, pattern, timeout=25, returns=False):
 
 adb("pm", "grant", PKG, "android.permission.RECORD_AUDIO")
 adb("logcat", "-c")
+time.sleep(20)                       # let the emulator settle
+adb("input", "keyevent", "3")        # HOME
 adb("am", "start", "-n", ACT)
-time.sleep(6)
+time.sleep(8)
 pid = adb("pidof", PKG).strip()
 print("process alive:", bool(pid))
 if not pid:
