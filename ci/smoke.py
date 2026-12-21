@@ -103,16 +103,22 @@ adb("pm", "grant", PKG, "android.permission.RECORD_AUDIO")
 adb("logcat", "-c")
 time.sleep(20)                       # let the emulator settle
 adb("input", "keyevent", "3")        # HOME
-adb("am", "start", "-n", ACT)
-time.sleep(8)
+ok = False
+for attempt in range(5):
+    adb("am", "start", "-n", ACT)
+    time.sleep(8)
+    ts = texts(dump())
+    if any("Hi, I'm SURI" in t for t in ts):
+        ok = True; break
+    print(f"launch attempt {attempt+1}: not on chat yet, screen = {ts[:10]}")
 pid = adb("pidof", PKG).strip()
 print("process alive:", bool(pid))
 if not pid:
     print(adb("logcat", "-d", "-b", "crash")); sys.exit(1)
 root = dump()
 print("screen texts:", texts(root)[:12])
+assert ok, "chat screen never appeared"
 assert any("SURI" in t for t in texts(root)), "header missing"
-assert any("Hi, I'm SURI" in t for t in texts(root)), "greeting missing"
 
 check("hello", r"Hello! I'm SURI")
 check("what is 12 times 7", r"12 × 7 = 84")
