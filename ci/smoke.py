@@ -103,8 +103,8 @@ check("volume up", r"Volume \d+ of \d+")
 check("torch on", r"Torch on|can't find a flash|no camera")
 check("torch off", r"Torch off|can't find a flash|no camera")
 check("open settings", r"Opening Settings", returns=True)
-check("tell me a joke", r"👻|phone|battery|joke|Boo|therapy")
-check("who is Albert Einstein", r"Einstein", 40)            # internet
+check("tell me a joke", r"ghosts lie|didn't laugh|therapy|Boo-berries")
+check("who is Albert Einstein", r"physicist", 40)           # internet (Wikipedia/DDG)
 check("weather in Delhi", r"Delhi.*°C", 40)                  # internet
 
 crash = adb("logcat", "-d", "-b", "crash")
