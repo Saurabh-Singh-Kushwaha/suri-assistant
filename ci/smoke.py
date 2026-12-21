@@ -68,9 +68,13 @@ def wait_for(pattern, timeout=25):
     raise AssertionError(f"no reply matching /{pattern}/ — screen had: {last[-8:]}")
 
 fails = []
-def check(msg, pattern, timeout=25):
+def check(msg, pattern, timeout=25, returns=False):
     try:
         send(msg)
+        if returns:                 # the command opened another app: come back
+            time.sleep(3)
+            adb("am", "start", "-n", ACT)
+            time.sleep(2)
         got = wait_for(pattern, timeout)
         print(f"PASS  {msg!r:34} -> {got[:110]!r}")
     except Exception as e:
@@ -93,12 +97,12 @@ assert any("Hi, I'm SURI" in t for t in texts(root)), "greeting missing"
 check("hello", r"Hello! I'm SURI")
 check("what is 12 times 7", r"12 × 7 = 84")
 check("what time is it", r"It's \d{1,2}:\d\d")
-check("what is today's date", r"Today is ")
+check("what is the date today", r"Today is ")
 check("battery", r"Battery is at \d+%")
 check("volume up", r"Volume \d+ of \d+")
 check("torch on", r"Torch on|can't find a flash|no camera")
 check("torch off", r"Torch off|can't find a flash|no camera")
-check("open settings", r"Opening Settings")
+check("open settings", r"Opening Settings", returns=True)
 check("tell me a joke", r"👻|phone|battery|joke|Boo|therapy")
 check("who is Albert Einstein", r"Einstein", 40)            # internet
 check("weather in Delhi", r"Delhi.*°C", 40)                  # internet
