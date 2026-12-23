@@ -22,7 +22,7 @@ class LlmTest {
 
     @Test fun promptCarriesMemoryAndLanguage() {
         val s = Llm.systemPrompt("Saurabh", listOf("I like cricket"), true)
-        assertTrue(s.contains("Saurabh") && s.contains("I like cricket") && s.contains("Hinglish now"))
+        assertTrue(s.contains("Saurabh") && s.contains("I like cricket") && s.contains("Hinglish right now"))
         assertTrue(s.contains("torch on") && s.contains("friend") && s.contains("Emotion"))
     }
 
