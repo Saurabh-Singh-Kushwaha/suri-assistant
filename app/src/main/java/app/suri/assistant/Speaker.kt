@@ -58,10 +58,10 @@ class Speaker(ctx: Context) {
 
     /** What the voice should actually read: no links, no source lines. */
     fun speakable(text: String): String =
-        text.substringBefore("\n\nSource:")
+        Fmt.speakable(text).substringBefore("\n\nSource:")
             .replace(Regex("https?://\\S+"), "")
             .replace(Regex("[*_#`]"), "")
-            .trim()
+            .trim().let { if (it.length > 700) it.take(700).substringBeforeLast(' ') + "…" else it }
 
     fun speak(text: String) {
         val s = speakable(text)

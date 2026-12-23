@@ -33,6 +33,16 @@ object Actions {
         if (Lang.isHinglish(text)) hi = true
         else if (text.trim().split(Regex("\\s+")).size >= 3) hi = false
         // a sensitive tap is waiting for yes / no
+        val pa = pendingAct
+        if (pa != null) {
+            pendingAct = null
+            if (Brain.isYes(text)) { val r = runPendingAct(pa); return Cmd.Say(r) to r }
+            if (Brain.isNo(text)) {
+                val r = L("Okay, I won't tap it.|Cancelled — nothing was tapped.",
+                    "Theek hai, nahi dabaunga.|Cancel kar diya — kuch nahi dabaya.")
+                return Cmd.Say(r) to r
+            }
+        }
         val pc = pendingClick
         if (pc != null) {
             pendingClick = null
@@ -47,58 +57,167 @@ object Actions {
             }
         }
         val cmd = Brain.parse(text, mem.aliases(), pending, hi)
-        // rules didn't understand it -> let the AI brain try (free-form language)
-        if (cmd is Cmd.Unknown && Cloud.enabled(app)) {
-            val r = think(app, text, mem)
+        // The AI brain handles everything except short, exact device commands
+        // (instant and work offline). Offline / no AI -> fall through quietly.
+        if (!isQuick(cmd, text) && Ai.configured()) {
+            val r = agent(app, text, mem)
             if (r != null) { pending = null; return r }
         }
         pending = if (cmd is Cmd.Unknown) cmd.query else null
         return cmd to run(app, cmd)
     }
 
-    private val convo = java.util.ArrayList<Pair<Boolean, String>>()
+    /** Exact short device commands stay instant and offline-capable. */
+    private fun isQuick(cmd: Cmd, text: String): Boolean {
+        if (text.trim().split(Regex("\\s+")).size > 5) return false
+        return when (cmd) {
+            is Cmd.Say, is Cmd.Unknown, is Cmd.Ask, Cmd.Joke, is Cmd.Click, is Cmd.TypeText,
+            is Cmd.Swipe, Cmd.ReadScreen, is Cmd.Recall -> false
+            else -> true
+        }
+    }
 
-    /** Ask the AI; returns null if it couldn't (then the old search offer is used). */
-    private fun think(app: Context, text: String, mem: Memory): Pair<Cmd, String>? {
-        val system = Llm.systemPrompt(mem.name(), mem.facts(), hi)
-        val res = Cloud.plan(app, system, synchronized(convo) { ArrayList(convo) }, text)
-        // any failure (offline, busy, error): quietly use the built-in brain instead
-        if (res is Cloud.Result.Fail) return null
-        val plan = (res as Cloud.Result.Ok).plan
-        var reply = plan.say
-        var cmd: Cmd = Cmd.Say(plan.say)
-        if (plan.doCmds.isNotEmpty()) {
-            val outs = ArrayList<String>()
-            for ((i, line) in plan.doCmds.withIndex()) {
-                val c = Brain.parse(line, mem.aliases(), null, hi)
-                if (c is Cmd.Unknown || c is Cmd.Sleep) continue
-                if (i == 0) cmd = c
-                if (i > 0) Thread.sleep(1800)          // let the previous screen settle
-                val done = run(app, c)
-                outs.add(done)
-                if (pendingClick != null) break         // waiting for the user's yes/no
-                val failed = done.contains("can't see") || done.contains("couldn't") ||
-                    done.contains("nahi dikha") || done.contains("didn't go through")
-                if (failed) break                       // don't keep tapping after a miss
+    // ---- the AI agent: talk, look at the screen, act, look again --------------------
+    private const val MAX_STEPS = 8
+    @Volatile private var lastSnap: AssistantAccessibilityService.Snap? = null
+    @Volatile private var pendingAct: Pair<Act, AssistantAccessibilityService.Snap>? = null
+
+    private fun history(current: String): List<Pair<Boolean, String>> {
+        val all = ChatStore.all().toMutableList()
+        if (all.isNotEmpty() && all.last().fromUser && all.last().text.trim() == current.trim())
+            all.removeAt(all.size - 1)
+        return all.takeLast(16).map { it.fromUser to it.text }
+    }
+
+    /** Returns null when the AI can't be used right now (offline etc.). */
+    private fun agent(app: Context, text: String, mem: Memory): Pair<Cmd, String>? {
+        val system = Llm.systemPrompt(mem.name(), mem.facts(), hi, ChatStore.digest(),
+            AssistantAccessibilityService.instance != null)
+        val msgs = ArrayList(history(text))
+        msgs.add(true to text)
+        val said = ArrayList<String>()
+        var lastCmd: Cmd = Cmd.Say("")
+        for (step in 0 until MAX_STEPS) {
+            val r = Ai.chat(app, system, msgs)
+            if (r !is Ai.Result.Ok) {
+                if (step == 0) return null
+                said.add(L("(I lost my connection halfway — tell me to carry on.)",
+                    "(Beech me connection chala gaya — bolo to aage badhaun.)"))
+                break
             }
-            val last = outs.lastOrNull().orEmpty()
-            reply = when {
-                outs.isEmpty() -> reply
-                reply.isBlank() -> last
-                outs.size == 1 -> reply + "\n" + last
-                else -> reply + "\n" + last   // say + outcome of the last step
+            val turn = Llm.parseTurn(r.text)
+            turn.remember?.let { mem.addFact(it) }
+            if (turn.say.isNotBlank()) said.add(turn.say)
+            val act = turn.act ?: break
+            msgs.add(false to r.text)
+            val obs = doAct(app, act, mem)
+            if (act.tool == "phone" || act.tool == "open_app") lastCmd = Cmd.Say("")
+            if (obs.stop) { said.add(obs.text); break }
+            val continues = turn.more || act.tool == "look" || act.tool == "search"
+            if (!continues) {
+                if (turn.say.isBlank() && obs.text.isNotBlank() && act.tool != "tap" && act.tool != "type")
+                    said.add(obs.text)
+                break
             }
-        } else if (plan.search != null) {
-            val found = Web.search(plan.search)
-            reply = if (reply.isBlank()) found else reply + "\n\n" + found
-            cmd = Cmd.Ask(plan.search)
+            var feedback = "RESULT: ${obs.text}"
+            if (act.tool in SCREEN_CHANGING) feedback += "\n" + describeScreen(app)
+            msgs.add(true to feedback)
+            if (step == MAX_STEPS - 1)
+                said.add(L("(I stopped after $MAX_STEPS steps — ask me to continue if needed.)",
+                    "($MAX_STEPS step ke baad ruk gaya — zarurat ho to continue bolo.)"))
         }
-        if (reply.isBlank()) return null
-        synchronized(convo) {
-            convo.add(true to text); convo.add(false to plan.say.ifBlank { reply })
-            while (convo.size > 12) convo.removeAt(0)
+        val reply = said.joinToString("\n\n").trim().ifBlank { L("Done.", "Ho gaya.") }
+        return lastCmd to reply
+    }
+
+    private val SCREEN_CHANGING = setOf("tap", "long_press", "type", "swipe", "scroll",
+        "back", "home", "recents", "open_app")
+
+    private class ActResult(val text: String, val stop: Boolean = false)
+
+    private fun describeScreen(app: Context): String {
+        val svc = AssistantAccessibilityService.instance
+            ?: return "SCREEN: accessibility is off, so I can't see the screen."
+        Thread.sleep(800)
+        leaveSuri(svc)
+        val snap = svc.snapshot() ?: return "SCREEN: unreadable (this app blocks screen reading)."
+        if (snap.pkg == svc.packageName)
+            return "SCREEN: only the SURI chat is visible — ask the user to open the app they mean."
+        lastSnap = snap
+        return "SCREEN (${snap.pkg}):\n" + ScreenLogic.describe(snap.elems, snap.w, snap.h)
+    }
+
+    private fun doAct(app: Context, act: Act, mem: Memory): ActResult {
+        try {
+            when (act.tool) {
+                "look" -> return ActResult(describeScreen(app))
+                "search" -> return ActResult(Web.search(act.query ?: return ActResult("no query")).take(2500))
+                "phone" -> {
+                    val c = Brain.parse(act.cmd ?: return ActResult("no command"), mem.aliases(), null, hi)
+                    if (c is Cmd.Unknown || c is Cmd.Sleep || c is Cmd.Say)
+                        return ActResult("that phone command isn't supported")
+                    return ActResult(run(app, c))
+                }
+                "open_app" -> {
+                    val r = openApp(app, act.name ?: return ActResult("no app name"))
+                    Thread.sleep(1500)
+                    return ActResult(r)
+                }
+            }
+            val svc = AssistantAccessibilityService.instance
+                ?: return ActResult(L("I need Accessibility turned on for that — Settings > Accessibility > SURI.",
+                    "Iske liye Accessibility on karni hogi — Settings > Accessibility > SURI."), true)
+            when (act.tool) {
+                "back" -> { svc.performGlobalAction(AssistantAccessibilityService.BACK); Thread.sleep(700); return ActResult("went back") }
+                "home" -> { svc.performGlobalAction(AssistantAccessibilityService.HOME); Thread.sleep(700); return ActResult("went home") }
+                "recents" -> { svc.performGlobalAction(AssistantAccessibilityService.RECENTS); Thread.sleep(700); return ActResult("opened recents") }
+                "swipe", "scroll" -> {
+                    leaveSuri(svc)
+                    val d = act.dir ?: return ActResult("no direction")
+                    val finger = if (act.tool == "swipe") d else when (d) {
+                        "down" -> "up"; "up" -> "down"; "left" -> "right"; else -> "left" }
+                    val ok = svc.swipe(finger)
+                    Thread.sleep(500)
+                    return ActResult(if (ok) "${act.tool} ${d} done" else "the gesture didn't go through")
+                }
+                "tap", "long_press" -> {
+                    val snap = lastSnap ?: return ActResult("look at the screen first")
+                    val e = act.id?.let { snap.elems.getOrNull(it) }
+                        ?: return ActResult("there is no element with that id; look again")
+                    val label = e.label.ifBlank { "that button" }
+                    if (confirmTaps(app) && ScreenLogic.isSensitive(label)) {
+                        pendingAct = act to snap
+                        return ActResult(L("That looks like “$label”. Should I really tap it? Say yes or no.",
+                            "Yeh “$label” lag raha hai. Pakka dabau? Haan ya na bolo."), true)
+                    }
+                    val ok = svc.tap(snap, e, act.tool == "long_press")
+                    Thread.sleep(600)
+                    return ActResult(if (ok) "tapped \"$label\"" else "the tap on \"$label\" didn't go through")
+                }
+                "type" -> {
+                    val t = act.text ?: return ActResult("no text")
+                    val snap = lastSnap
+                    val e = act.id?.let { snap?.elems?.getOrNull(it) }
+                    val ok = if (e != null && snap != null) svc.typeAt(snap, e, t) else svc.typeText(t)
+                    Thread.sleep(300)
+                    return ActResult(if (ok) "typed the text" else "I couldn't find a text box to type in")
+                }
+            }
+            return ActResult("unknown tool ${act.tool}")
+        } catch (e: Throwable) {
+            return ActResult("error: ${e.message ?: e.javaClass.simpleName}")
         }
-        return cmd to reply
+    }
+
+    /** After a "yes" to a sensitive tap requested by the AI. */
+    private fun runPendingAct(pa: Pair<Act, AssistantAccessibilityService.Snap>): String {
+        val svc = AssistantAccessibilityService.instance
+            ?: return L("Accessibility is off.", "Accessibility off hai.")
+        val e = pa.first.id?.let { pa.second.elems.getOrNull(it) }
+            ?: return L("That button is gone.", "Wo button ab nahi hai.")
+        val ok = svc.tap(pa.second, e, pa.first.tool == "long_press")
+        return if (ok) L("Done — tapped “${e.label}”.|Tapped “${e.label}”.", "Ho gaya — “${e.label}” dab diya.")
+        else L("The tap didn't go through.", "Tap nahi ho paya.")
     }
 
     @Volatile private var hi = false
@@ -125,7 +244,7 @@ object Actions {
         }
     }
 
-    fun resetConversation() { pending = null; pendingClick = null; synchronized(convo) { convo.clear() } }
+    fun resetConversation() { pending = null; pendingClick = null; pendingAct = null; lastSnap = null }
 
     fun run(ctx: Context, cmd: Cmd): String = try {
         exec(ctx, cmd)

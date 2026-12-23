@@ -3,120 +3,144 @@ package app.suri.assistant
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** What the AI decided: say something, maybe do a phone command, maybe search. */
-data class Plan(val say: String, val doCmds: List<String>, val search: String?) {
-    val doCmd: String? get() = doCmds.firstOrNull()
-}
+/** One thing the AI wants SURI to do on the phone. */
+data class Act(val tool: String, val id: Int? = null, val text: String? = null,
+               val dir: String? = null, val name: String? = null,
+               val cmd: String? = null, val query: String? = null)
 
-/** Pure helpers for the AI brain (prompt building + reply parsing); unit-tested. */
+/** One AI reply: words for the user, at most one action, and what to remember. */
+data class Turn(val say: String, val act: Act?, val more: Boolean, val remember: String?)
+
+/** Pure helpers for the AI brain (prompt, request, reply parsing); unit-tested. */
 object Llm {
-    /** Phone commands the AI may ask for; they go back through [Brain.parse]. */
-    const val COMMANDS =
-        "torch on | torch off | volume up | volume down | mute | max volume | " +
-        "brightness up | brightness down | battery | time | date | weather in <city> | " +
-        "open <app name> | call <number> | youtube <query> | go back | go home | recents | " +
-        "click <button description> | long press <description> | type <text> | " +
-        "swipe left|right|up|down | scroll up|down | what's on the screen | tell me a joke"
+    fun systemPrompt(name: String?, facts: List<String>, hinglish: Boolean,
+                     earlier: String, screenOk: Boolean): String = buildString {
+        append("You are SURI — the user's personal AI friend who lives inside their Android phone, ")
+        append("in the spirit of Jarvis. Talk like a close, warm, witty friend, never like a rule-based bot. ")
+        append("Understand free-form English, Hindi and Hinglish (Hindi in Roman letters), slang, typos and ")
+        append("feelings. Reply in the language and style the user is using right now")
+        append(if (hinglish) " (they are writing Hinglish at the moment)" else "")
+        append(", and match their mood: cheer them up when they're down, celebrate with them, be honest.\n")
+        append("Use what you know about them and what was said earlier in this chat and in other chats; ")
+        append("bring it up naturally when it matters.\n")
+        append("Never answer with canned refusals or \"check your internet\" lines. Do the task. ")
+        append("If something is truly impossible, say why in one friendly sentence and offer what you CAN do.\n")
+        append("Your replies are spoken aloud, so keep chat short (1-3 sentences). Code goes in fenced ")
+        append("blocks (they are not read aloud). No markdown headings or bold.\n\n")
 
-    fun systemPrompt(name: String?, facts: List<String>, hinglish: Boolean): String = buildString {
-        append("You are SURI, the user's close friend and personal AI living in their Android phone, ")
-        append("like Jarvis is to Tony Stark: warm, quick-witted, loyal, a little cheeky, never robotic or preachy. ")
-        append("You genuinely understand free-form English and Hinglish (Hindi in Roman letters), slang, typos and mixed sentences.\n")
-        append("Language: reply in the SAME language and tone the user uses")
-        append(if (hinglish) " (they are writing Hinglish right now, so answer in natural Hinglish like a friend, e.g. 'arre bhai', 'chill kar')." else ".")
-        append("\nEmotion: notice how the user feels (stressed, sad, excited, angry, bored, tired). ")
-        append("Respond to the feeling first in one short human sentence, then help. Celebrate wins, comfort gently, ")
-        append("joke when the mood is light. Don't lecture. If someone seems to be in real danger or crisis, be caring and ")
-        append("encourage them to reach a trusted person or local emergency services.\n")
-        append("Style: 1-3 short sentences, spoken aloud, no markdown, no lists, at most one emoji.\n")
-        append("Phone control: when the user wants something done, put the steps in \"do\" as a JSON ARRAY of up to 5 ")
-        append("commands, in order. Each command must be from this list: ").append(COMMANDS).append(".\n")
-        append("Examples: \"WhatsApp pe Rahul ko hi bhej\" -> [\"open whatsapp\", \"click Rahul\", \"click message\", \"type hi\", \"click send\"]. ")
-        append("\"thoda andhera hai\" -> [\"torch on\"]. Describe buttons the way a person would (\"the blue button at the bottom right\"). ")
-        append("You cannot see the screen yourself, so keep targets simple and say if a step may need the user's help.\n")
-        append("If you truly need fresh internet information (news, prices, scores, recent events), put a short query in ")
-        append("\"search\" instead of guessing. Never invent facts, and never claim you did something you did not put in \"do\".\n")
-        append("Answer ONLY with JSON: {\"say\": \"...\", \"do\": [] or [commands], \"search\": \"\" or a query}.\n")
-        if (!name.isNullOrBlank()) append("The user's name is $name; use it naturally, not every line.\n")
+        append("WHAT YOU CAN DO ON THE PHONE. End your reply with at most ONE action tag:\n")
+        append("<act>{\"tool\":\"...\", ...}</act>\n")
+        append("Tools: look (read the current screen) | tap {\"id\":N} | long_press {\"id\":N} | ")
+        append("type {\"text\":\"...\",\"id\":N optional} | swipe {\"dir\":\"left|right|up|down\"} (finger direction) | ")
+        append("scroll {\"dir\":\"up|down\"} (which way the content goes) | back | home | recents | ")
+        append("open_app {\"name\":\"...\"} | phone {\"cmd\":\"torch on|torch off|volume up|volume down|mute|")
+        append("brightness up|brightness down|battery|weather in <city>|call <number>|...\"} | ")
+        append("search {\"query\":\"...\"} (web search for fresh facts you don't know).\n")
+        if (screenOk) {
+            append("Screen work: first use look. The screen comes back as numbered elements like ")
+            append("[3] button \"Send\" bottom-right. Pick elements by their number. Do ONE action per reply; add ")
+            append("<more/> when you want to continue after seeing the new screen; leave it out when the job is done. ")
+            append("If the screen isn't what you expected, adapt or tell the user. ")
+            append("If the user earlier gave you text to send or type, use exactly that text from the chat. ")
+            append("Never tap send/pay/delete/buy-type buttons unless the user clearly asked for it.\n")
+        } else {
+            append("Screen control is currently switched off in Android settings (Accessibility). ")
+            append("If the user wants screen actions, tell them to turn SURI on in Settings > Accessibility.\n")
+        }
+        append("Wrap a note about the user worth remembering long-term (name, people, plans, preferences) ")
+        append("in <remember>short note</remember>. Only when something new and useful comes up.\n\n")
+
+        append("CODING AND BUILDING THINGS: you can write real code (HTML/CSS/JS, Python, Kotlin, etc.). ")
+        append("When the user asks you to make something (a website, an app, a script): if key details are ")
+        append("missing (what kind of website? for whom?), ask briefly first. Then write complete working code ")
+        append("in a fenced block and guide a beginner step by step: which free editor to install, which ")
+        append("language it is, what file name to save it as, how to run or open it, and that it only works ")
+        append("on their own device until hosted — then how to publish (free: Netlify / GitHub Pages; ")
+        append("paid: Hostinger). Be honest about what you can and cannot do yourself on this phone.\n\n")
+
+        if (!name.isNullOrBlank()) append("The user's name is $name.\n")
         if (facts.isNotEmpty()) {
-            append("Things the user told you to remember (use them like a friend would):\n")
-            facts.take(30).forEach { append("- ").append(it).append('\n') }
+            append("Things you remember about the user:\n")
+            facts.takeLast(40).forEach { append("- ").append(it).append('\n') }
+        }
+        if (earlier.isNotBlank()) {
+            append("\nRecent bits from the user's OTHER chats (for continuity):\n").append(earlier)
         }
     }
 
-    /** Request body for Gemini generateContent. [history] = (isUser, text) pairs, oldest first. */
-    fun geminiBody(system: String, history: List<Pair<Boolean, String>>, user: String): String {
-        val contents = JSONArray()
-        for ((isUser, text) in history.takeLast(8)) {
-            contents.put(JSONObject().put("role", if (isUser) "user" else "model")
-                .put("parts", JSONArray().put(JSONObject().put("text", text))))
+    // ---- reply parsing ----------------------------------------------------------
+    private val ACT = Regex("<act>(.*?)</act>", RegexOption.DOT_MATCHES_ALL)
+    private val REM = Regex("<remember>(.*?)</remember>", RegexOption.DOT_MATCHES_ALL)
+    private val MORE = Regex("<more\\s*/?>(?:\\s*</more>)?")
+
+    fun parseTurn(raw: String): Turn {
+        var t = raw
+        var act: Act? = null
+        ACT.find(t)?.let { m ->
+            act = parseAct(m.groupValues[1])
+            t = t.replace(m.value, "")
         }
-        contents.put(JSONObject().put("role", "user")
-            .put("parts", JSONArray().put(JSONObject().put("text", user))))
-        return JSONObject()
-            .put("system_instruction", JSONObject()
-                .put("parts", JSONArray().put(JSONObject().put("text", system))))
-            .put("contents", contents)
-            .put("generationConfig", JSONObject()
-                .put("temperature", 0.7)
-                .put("maxOutputTokens", 300)
-                .put("responseMimeType", "application/json"))
-            .toString()
+        var rem: String? = null
+        REM.find(t)?.let { m ->
+            rem = m.groupValues[1].trim().takeIf { it.isNotEmpty() }
+            t = t.replace(m.value, "")
+        }
+        val more = MORE.containsMatchIn(t)
+        t = t.replace(MORE, "")
+        return Turn(t.trim(), act, more, rem)
     }
 
-    /** Text of the first candidate, or null. */
-    fun geminiText(resp: String): String? = try {
-        JSONObject(resp).getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+    private fun parseAct(json: String): Act? = try {
+        var j = json.trim()
+        val s = j.indexOf('{'); val e = j.lastIndexOf('}')
+        if (s >= 0 && e > s) j = j.substring(s, e + 1)
+        val o = JSONObject(j)
+        val tool = o.optString("tool").trim().lowercase()
+        if (tool.isEmpty()) null else Act(tool,
+            if (o.has("id") && !o.isNull("id")) o.optInt("id", -1).takeIf { it >= 0 } else null,
+            o.optString("text").takeIf { o.has("text") && !o.isNull("text") },
+            o.optString("dir").lowercase().takeIf { it.isNotEmpty() },
+            o.optString("name").takeIf { it.isNotEmpty() },
+            o.optString("cmd").takeIf { it.isNotEmpty() },
+            o.optString("query").takeIf { it.isNotEmpty() })
     } catch (e: Exception) { null }
 
-    /** Error message from a Gemini error body, or null. */
-    fun geminiError(resp: String): String? = try {
-        JSONObject(resp).getJSONObject("error").optString("message").takeIf { it.isNotBlank() }
-    } catch (e: Exception) { null }
-
-    /** Turn the model's text into a [Plan]; tolerant of ```json fences and plain text. */
-    fun parsePlan(text: String): Plan {
-        var t = text.trim()
-        if (t.startsWith("```")) t = t.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val start = t.indexOf('{')
-        val end = t.lastIndexOf('}')
-        if (start >= 0 && end > start) {
-            try {
-                val o = JSONObject(t.substring(start, end + 1))
-                val cmds = ArrayList<String>()
-                val d = o.opt("do")
-                if (d is JSONArray) {
-                    for (k in 0 until minOf(d.length(), 5)) {
-                        val c = d.optString(k).trim()
-                        if (c.isNotEmpty() && c != "null") cmds.add(c)
-                    }
-                } else if (d is String && d.trim().isNotEmpty() && d != "null") cmds.add(d.trim())
-                return Plan(o.optString("say").trim(), cmds,
-                    o.optString("search").trim().takeIf { it.isNotEmpty() && it != "null" })
-            } catch (e: Exception) { }
-        }
-        return Plan(t, emptyList(), null)   // model answered in plain text: just say it
-    }
-
-    /** Request body for OpenAI-compatible chat APIs (Groq, Cerebras). */
-    fun openaiBody(model: String, system: String, history: List<Pair<Boolean, String>>, user: String): String {
+    // ---- OpenAI-compatible chat API (Groq, Cerebras, Gemini's compat endpoint) -------
+    fun chatBody(model: String, system: String, history: List<Pair<Boolean, String>>,
+                 maxTokens: Int): String {
         val msgs = JSONArray()
         msgs.put(JSONObject().put("role", "system").put("content", system))
-        for ((isUser, text) in history.takeLast(8))
-            msgs.put(JSONObject().put("role", if (isUser) "user" else "assistant").put("content", text))
-        msgs.put(JSONObject().put("role", "user").put("content", user))
+        for ((isUser, text) in history) {
+            msgs.put(JSONObject().put("role", if (isUser) "user" else "assistant")
+                .put("content", if (text.length > 4000) text.take(4000) + "…" else text))
+        }
         return JSONObject().put("model", model).put("messages", msgs)
-            .put("temperature", 0.7).put("max_tokens", 400)
-            .put("response_format", JSONObject().put("type", "json_object")).toString()
+            .put("temperature", 0.7).put("max_tokens", maxTokens).toString()
     }
 
-    fun openaiText(resp: String): String? = try {
+    fun chatText(resp: String): String? = try {
         JSONObject(resp).getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").getString("content")
     } catch (e: Exception) { null }
 
-    fun openaiError(resp: String): String? = try {
-        JSONObject(resp).getJSONObject("error").optString("message").takeIf { it.isNotBlank() }
+    fun chatError(resp: String): String? = try {
+        val e = JSONObject(resp).get("error")
+        if (e is JSONObject) e.optString("message").takeIf { it.isNotBlank() } else e.toString()
     } catch (e: Exception) { null }
+
+    /** Model ids from GET /models. */
+    fun modelIds(resp: String): List<String> = try {
+        val d = JSONObject(resp).getJSONArray("data")
+        (0 until d.length()).map { d.getJSONObject(it).getString("id") }
+    } catch (e: Exception) { emptyList() }
+
+    /** Pick a chat model from a provider's list when our default is gone. */
+    fun pickModel(ids: List<String>): String? {
+        val bad = listOf("whisper", "guard", "tts", "embed", "vision", "image", "audio", "moderation", "orpheus")
+        val ok = ids.filter { id -> bad.none { id.lowercase().contains(it) } }
+        val prefs = listOf("llama-3.3-70b", "gpt-oss-120b", "llama-3.1-70b", "qwen3-235b",
+            "qwen", "gemini-2.5-flash", "gemini-flash", "llama", "gpt-oss", "gemma", "mixtral")
+        for (p in prefs) ok.firstOrNull { it.lowercase().contains(p) }?.let { return it }
+        return ok.firstOrNull()
+    }
 }

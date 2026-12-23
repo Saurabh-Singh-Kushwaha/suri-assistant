@@ -18,6 +18,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.TypefaceSpan
+import android.widget.Toast
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -141,9 +149,9 @@ class MainActivity : Activity() {
 
         setContentView(root)
         if (ChatStore.all().isEmpty()) {
-            ChatStore.add(Msg(false, "Hi, I'm SURI 👻\nType below or tap 🎙 and talk. " +
-                "Try “torch on”, “weather in Delhi”, “search black holes”, or teach me: " +
-                "“remember that my favourite colour is blue”."))
+            ChatStore.add(Msg(false, "Hi, I'm SURI 👻\nTalk to me like a friend — type below or tap 🎙. " +
+                "I can chat, remember things about you, search the web, write code, and use your " +
+                "phone for you (open apps, tap buttons, type, scroll). Try “torch on” or just say what's up."))
         }
     }
 
@@ -156,14 +164,88 @@ class MainActivity : Activity() {
             setOnClickListener { onClick(it) }
         }
 
-    private fun newChat() {
+    private fun resetScreenForChat() {
         stopVoice()
         speaker.stop()
         Actions.resetConversation()
-        ChatStore.clear()
         list.removeAllViews()
         thinking = null
+        liveBubble = null
+    }
+
+    private fun newChat() {
+        resetScreenForChat()
+        ChatStore.newChat()
         ChatStore.add(Msg(false, "New chat 👻 — what's up?"))
+    }
+
+    private fun openChat(id: String) {
+        resetScreenForChat()
+        ChatStore.switchTo(id)
+        for (m in ChatStore.all()) addBubble(m)
+    }
+
+    private fun deleteChat(id: String) {
+        val wasActive = id == ChatStore.activeId
+        ChatStore.delete(id)
+        if (wasActive) {
+            resetScreenForChat()
+            ChatStore.add(Msg(false, "Chat deleted 👻 — fresh start. What's up?"))
+        }
+    }
+
+    private fun showHistory() {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(6))
+            setBackgroundColor(Ui.BG)
+        }
+        lateinit var dlg: AlertDialog
+        fun fill() {
+            body.removeAllViews()
+            body.addView(TextView(this).apply {
+                text = "＋  New chat"; textSize = 16f; setTextColor(Ui.MINT)
+                contentDescription = "Start new chat"
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+                setOnClickListener { dlg.dismiss(); newChat() }
+            })
+            val chats = ChatStore.list()
+            if (chats.isEmpty()) body.addView(TextView(this).apply {
+                text = "No saved chats yet."; setTextColor(Ui.MUTED); setPadding(dp(8), dp(8), dp(8), dp(8))
+            })
+            val df = java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.getDefault())
+            for (c in chats) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                }
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    setOnClickListener { dlg.dismiss(); openChat(c.id) }
+                }
+                col.addView(TextView(this).apply {
+                    text = (if (c.id == ChatStore.activeId) "● " else "") + c.title
+                    textSize = 16f; setTextColor(Ui.TEXT); maxLines = 1
+                })
+                col.addView(TextView(this).apply {
+                    text = df.format(java.util.Date(c.updated)) + " · ${c.msgs.size} messages"
+                    textSize = 12f; setTextColor(Ui.MUTED)
+                })
+                row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(TextView(this).apply {
+                    text = "🗑"; textSize = 20f; contentDescription = "Delete chat ${c.title}"
+                    setPadding(dp(14), dp(8), dp(10), dp(8))
+                    setOnClickListener { deleteChat(c.id); fill() }
+                })
+                body.addView(row)
+            }
+        }
+        fill()
+        dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Chat history")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton("Close", null).create()
+        dlg.show()
     }
 
     private fun showMenu(anchor: View) {
@@ -172,15 +254,19 @@ class MainActivity : Activity() {
         m.menu.add(0, 2, 1, "Change voice")
         m.menu.add(0, 3, 2, "Voice: deeper")
         m.menu.add(0, 4, 3, "Voice: higher")
-        m.menu.add(0, 5, 4, "Clear chat history")
-        m.menu.add(0, 6, 5, "Setup & permissions")
+        m.menu.add(0, 5, 4, "Chat history")
+        m.menu.add(0, 7, 5, "Delete this chat")
+        m.menu.add(0, 8, 6, "AI status")
+        m.menu.add(0, 6, 7, "Setup & permissions")
         m.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> send("what do you remember")
                 2 -> note(speaker.nextVoice())
                 3 -> note(speaker.deeper())
                 4 -> note(speaker.higher())
-                5 -> newChat()
+                5 -> showHistory()
+                7 -> deleteChat(ChatStore.activeId)
+                8 -> Thread { val s = Ai.status(this); ui.post { note(s) } }.start()
                 6 -> startActivity(Intent(this, SetupActivity::class.java))
             }
             true
@@ -219,7 +305,7 @@ class MainActivity : Activity() {
     // ---- messages ----------------------------------------------------------------------
     private fun addBubble(m: Msg) {
         val tv = TextView(this).apply {
-            text = m.text; textSize = 16f; setTextColor(Ui.TEXT)
+            text = render(m.text); textSize = 16f; setTextColor(Ui.TEXT)
             setLineSpacing(0f, 1.1f)
             setPadding(dp(14), dp(10), dp(14), dp(10))
             maxWidth = (resources.displayMetrics.widthPixels * 0.82).toInt()
@@ -237,7 +323,43 @@ class MainActivity : Activity() {
             gravity = if (m.fromUser) Gravity.END else Gravity.START
         }
         list.addView(tv, lp)
+        if (!m.fromUser && Fmt.hasCode(m.text)) {
+            list.addView(TextView(this).apply {
+                text = "📋 Copy code"; textSize = 13f; setTextColor(Ui.MINT)
+                contentDescription = "Copy code"
+                setPadding(dp(14), dp(4), dp(14), dp(4))
+                setOnClickListener {
+                    getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("code", Fmt.codeOnly(m.text)))
+                    Toast.makeText(this@MainActivity, "Code copied", Toast.LENGTH_SHORT).show()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.START })
+        }
         scrollDown()
+    }
+
+    /** Code blocks in monospace on a darker patch; prose cleaned of markdown. */
+    private fun render(text: String): CharSequence {
+        val segs = Fmt.split(text)
+        if (segs.none { it.code }) return Fmt.clean(text)
+        val sb = SpannableStringBuilder()
+        for (s in segs) {
+            val start = sb.length
+            if (s.code) {
+                sb.append(s.text)
+                sb.setSpan(TypefaceSpan("monospace"), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(BackgroundColorSpan(0x55000000), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.append("\n")
+            } else sb.append(Fmt.clean(s.text).trim()).append("\n")
+        }
+        return sb.trimTail()
+    }
+
+    private fun CharSequence.trimTail(): CharSequence {
+        var e = length
+        while (e > 0 && this[e - 1].isWhitespace()) e--
+        return subSequence(0, e)
     }
 
     private fun note(text: String) {
@@ -251,7 +373,8 @@ class MainActivity : Activity() {
         scrollDown()
     }
 
-    private fun scrollDown() { scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+    // NOT fullScroll(): it moves keyboard focus onto the newest (selectable) bubble
+    private fun scrollDown() { scroll.post { scroll.smoothScrollTo(0, list.height) } }
 
     private fun setStatus(s: String, color: Int = Ui.MINT) {
         status.text = "● $s"; status.setTextColor(color)
@@ -261,19 +384,22 @@ class MainActivity : Activity() {
     private fun sendFromInput() {
         val t = input.text.toString()
         input.setText("")
+        input.requestFocus()        // keep typing without tapping the box again
         send(t)
     }
 
     private fun send(text: String) {
         val t = text.trim()
         if (t.isEmpty()) return
-        ChatStore.add(Msg(true, t))
+        val cid = ChatStore.activeId
+        ChatStore.add(Msg(true, t), cid)
         showThinking()
         Actions.handle(this, t) { reply ->
             ui.post {
                 hideThinking()
-                ChatStore.add(Msg(false, reply))
-                if (speakReplies) speaker.speak(reply)
+                ChatStore.add(Msg(false, reply), cid)
+                if (speakReplies && cid == ChatStore.activeId) speaker.speak(reply)
+                if (!input.hasFocus() && !isFinishing) input.requestFocus()
             }
         }
     }

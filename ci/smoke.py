@@ -128,6 +128,17 @@ assert ok, "chat screen never appeared"
 assert any("SURI" in t for t in texts(root)), "header missing"
 
 check("hello", r"Hello! I'm SURI|Hey there! SURI here|Hi! Ready when you are")
+# regression: after sending, typing must work WITHOUT tapping the box again
+try:
+    adb("input", "text", "keepfocus")
+    time.sleep(1.5)
+    boxes = [n for n in dump().iter("node") if n.get("class") == "android.widget.EditText"]
+    got = (boxes[0].get("text") or "") if boxes else "<no box>"
+    assert "keepfocus" in got, f"box text was {got!r}"
+    for _ in range(9): adb("input", "keyevent", "67")     # DEL x9 to clear it
+    print("PASS  typing works right after sending")
+except Exception as e:
+    fails.append("typing after send"); print("FAIL  typing after send ->", e)
 check("what is 12 times 7", r"12 × 7 = 84")
 check("what time is it", r"It's \d{1,2}:\d\d")
 check("what is the date today", r"Today is ")
@@ -161,6 +172,27 @@ check("who is Albert Einstein", r"Want me to search the web")   # offers, no aut
 check("yes", r"Here.s what I found|couldn.t get search results|can.t reach the internet", 45)
 check("weather in Delhi", r"Delhi.*°C", 40)                  # internet
 check("forget everything", r"forgot")
+
+# chat history dialog lists earlier chats and has New chat
+try:
+    root = dump()
+    btn = find(root, **{"content-desc": "More options"})
+    x, y = center(btn); adb("input", "tap", str(x), str(y)); time.sleep(1)
+    item = [n for n in dump().iter("node") if (n.get("text") or "") == "Chat history"]
+    assert item, "menu item missing"
+    x, y = center(item[0]); adb("input", "tap", str(x), str(y)); time.sleep(1.5)
+    ts = texts(dump())
+    assert any("New chat" in t for t in ts), ts
+    assert any("messages" in t for t in ts), ts        # at least this chat is listed
+    print("PASS  chat history dialog")
+    close = [n for n in dump().iter("node") if (n.get("text") or "").lower() == "close"]
+    if close:
+        x, y = center(close[0]); adb("input", "tap", str(x), str(y))
+    else:
+        adb("input", "keyevent", "4")
+    time.sleep(1)
+except Exception as e:
+    fails.append("chat history"); print("FAIL  chat history ->", e)
 
 # New chat: history disappears, fresh greeting appears
 try:

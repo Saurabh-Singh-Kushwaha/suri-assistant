@@ -179,6 +179,17 @@ class AssistantAccessibilityService : AccessibilityService() {
         return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
     }
 
+    /** Type into a specific element (focus it first). */
+    fun typeAt(snap: Snap, e: Elem, text: String): Boolean {
+        val node = snap.nodes.getOrNull(e.index) ?: return false
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val cur = if (node.isShowingHintText) "" else node.text?.toString() ?: ""
+        val b = Bundle()
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, cur + text)
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
+    }
+
     private fun firstEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         if (n.isEditable && n.isVisibleToUser) return n
         for (i in 0 until n.childCount) {

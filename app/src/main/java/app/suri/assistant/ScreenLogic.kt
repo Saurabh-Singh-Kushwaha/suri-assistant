@@ -193,4 +193,33 @@ object ScreenLogic {
         return pixels.map { colorName(it) }.groupingBy { it }.eachCount()
             .maxByOrNull { it.value }?.key
     }
+
+    // ---- describing the screen to the AI ---------------------------------------
+    private fun pos(e: Elem, w: Int, h: Int): String {
+        val fx = e.cx.toDouble() / w
+        val fy = e.cy.toDouble() / h
+        val col = when { fx < 0.33 -> "left"; fx < 0.66 -> "center"; else -> "right" }
+        val row = when { fy < 0.33 -> "top"; fy < 0.66 -> "middle"; else -> "bottom" }
+        return if (row == "middle" && col == "center") "center" else "$row-$col"
+    }
+
+    private fun kindOf(e: Elem): String = when {
+        e.editable || e.cls.contains("EditText") -> "input"
+        e.cls.contains("Switch") || e.cls.contains("CheckBox") || e.cls.contains("Toggle") -> "switch"
+        e.cls.contains("Image") -> if (e.clickable) "icon-button" else "image"
+        e.cls.contains("Button") -> "button"
+        e.clickable -> "clickable"
+        else -> "text"
+    }
+
+    /** Numbered list the AI reads. Ids are the [Elem.index] values. */
+    fun describe(elems: List<Elem>, w: Int, h: Int, max: Int = 70): String {
+        val shown = elems.filter { it.label.isNotBlank() || it.clickable || it.editable }
+            .sortedWith(compareBy({ it.t / 60 }, { it.l })).take(max)
+        if (shown.isEmpty()) return "(nothing readable on the screen)"
+        return shown.joinToString("\n") {
+            val label = it.label.replace('\n', ' ').take(60)
+            "[${it.index}] ${kindOf(it)} \"$label\" ${pos(it, w, h)}"
+        }
+    }
 }

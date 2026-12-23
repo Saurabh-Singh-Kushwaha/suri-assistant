@@ -11,8 +11,8 @@ android {
         applicationId "app.suri.ai"
         minSdk 26
         targetSdk 34
-        versionCode 7
-        versionName "2.5"
+        versionCode 8
+        versionName "2.6"
         // AI keys are injected only by the release build (GitHub secrets); empty otherwise.
         buildConfigField "String", "GROQ_KEY", "\"${System.getenv('SURI_GROQ_KEY') ?: ''}\""
         buildConfigField "String", "CEREBRAS_KEY", "\"${System.getenv('SURI_CEREBRAS_KEY') ?: ''}\""
