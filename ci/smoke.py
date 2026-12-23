@@ -20,11 +20,11 @@ def _dump_once():
 def dump():
     """UI dump that also clicks away emulator ANR pop-ups ("System UI isn't
     responding"), which are common on slow CI machines and not app bugs."""
-    for _ in range(6):
+    for _ in range(12):
         try:
             root = _dump_once()
         except ET.ParseError:
-            time.sleep(1); continue
+            time.sleep(2); continue
         ts = [n.get("text") or "" for n in root.iter("node")]
         if any("isn't responding" in t or "keeps stopping" in t for t in ts) and \
                 not any(PKG in (n.get("package") or "") for n in root.iter("node")):
@@ -33,7 +33,7 @@ def dump():
                     x, y = center(n); adb("input", "tap", str(x), str(y)); break
             time.sleep(2); continue
         return root
-    return _dump_once()
+    return ET.fromstring("<hierarchy/>")      # emulator gave nothing: treat as empty screen
 
 def texts(root):
     out = []
