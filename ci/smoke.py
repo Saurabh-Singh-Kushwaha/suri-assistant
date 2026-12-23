@@ -64,7 +64,14 @@ def send(msg):
     adb("input", "tap", str(x), str(y))
     time.sleep(0.5)
     adb("input", "text", msg.replace(" ", "%s"))
-    time.sleep(0.5)
+    # wait until the whole message is really in the box (slow emulators drop
+    # the last characters if ENTER arrives too early)
+    end = time.time() + 10
+    while time.time() < end:
+        boxes = [n for n in dump().iter("node") if n.get("class") == "android.widget.EditText"]
+        if boxes and (boxes[0].get("text") or "") == msg:
+            break
+        time.sleep(0.5)
     adb("input", "keyevent", "66")           # ENTER → IME send
     time.sleep(1)
     root = dump()
