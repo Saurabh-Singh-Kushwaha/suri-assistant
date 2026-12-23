@@ -13,7 +13,9 @@ class LlmTest {
         val f = Llm.parsePlan("```json\n{\"say\":\"Checking\",\"do\":\"\",\"search\":\"india vs aus score\"}\n```")
         assertNull(f.doCmd); assertEquals("india vs aus score", f.search)
         val plain = Llm.parsePlan("Just a sentence.")
-        assertEquals("Just a sentence.", plain.say); assertNull(plain.doCmd)
+        assertEquals("Just a sentence.", plain.say); assertTrue(plain.doCmds.isEmpty())
+        val multi = Llm.parsePlan("""{"say":"On it","do":["open whatsapp","click Rahul","type hi","click send"],"search":""}""")
+        assertEquals(listOf("open whatsapp", "click Rahul", "type hi", "click send"), multi.doCmds)
         val nul = Llm.parsePlan("""{"say":"ok","do":null,"search":null}""")
         assertNull(nul.doCmd); assertNull(nul.search)
     }
@@ -21,7 +23,7 @@ class LlmTest {
     @Test fun promptCarriesMemoryAndLanguage() {
         val s = Llm.systemPrompt("Saurabh", listOf("I like cricket"), true)
         assertTrue(s.contains("Saurabh") && s.contains("I like cricket") && s.contains("Hinglish now"))
-        assertTrue(s.contains("torch on"))
+        assertTrue(s.contains("torch on") && s.contains("friend") && s.contains("Emotion"))
     }
 
     @Test fun requestBody() {

@@ -4,7 +4,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** What the AI decided: say something, maybe do a phone command, maybe search. */
-data class Plan(val say: String, val doCmd: String?, val search: String?)
+data class Plan(val say: String, val doCmds: List<String>, val search: String?) {
+    val doCmd: String? get() = doCmds.firstOrNull()
+}
 
 /** Pure helpers for the AI brain (prompt building + reply parsing); unit-tested. */
 object Llm {
@@ -17,20 +19,27 @@ object Llm {
         "swipe left|right|up|down | scroll up|down | what's on the screen | tell me a joke"
 
     fun systemPrompt(name: String?, facts: List<String>, hinglish: Boolean): String = buildString {
-        append("You are SURI, a witty, loyal, concise voice assistant living inside the user's Android phone, ")
-        append("in the spirit of Jarvis. Understand free-form English and Hinglish (Hindi in Roman letters). ")
-        append("Reply in the SAME language and style the user uses")
-        append(if (hinglish) " (they are writing Hinglish now)." else ".")
-        append(" Keep replies short (1-3 sentences) — they are spoken aloud. No markdown.\n")
-        append("You can control the phone. If the user wants an action, put ONE command from this list in \"do\": ")
-        append(COMMANDS).append(".\n")
-        append("If you truly need fresh internet information you don't know (news, prices, scores, recent events), ")
-        append("put a short search query in \"search\" instead of guessing.\n")
-        append("Never claim to have done something you didn't put in \"do\". Never invent facts.\n")
-        append("Answer ONLY with JSON: {\"say\": \"...\", \"do\": \"\" or a command, \"search\": \"\" or a query}.\n")
-        if (!name.isNullOrBlank()) append("The user's name is $name.\n")
+        append("You are SURI, the user's close friend and personal AI living in their Android phone, ")
+        append("like Jarvis is to Tony Stark: warm, quick-witted, loyal, a little cheeky, never robotic or preachy. ")
+        append("You genuinely understand free-form English and Hinglish (Hindi in Roman letters), slang, typos and mixed sentences.\n")
+        append("Language: reply in the SAME language and tone the user uses")
+        append(if (hinglish) " (they are writing Hinglish right now, so answer in natural Hinglish like a friend, e.g. 'arre bhai', 'chill kar')." else ".")
+        append("\nEmotion: notice how the user feels (stressed, sad, excited, angry, bored, tired). ")
+        append("Respond to the feeling first in one short human sentence, then help. Celebrate wins, comfort gently, ")
+        append("joke when the mood is light. Don't lecture. If someone seems to be in real danger or crisis, be caring and ")
+        append("encourage them to reach a trusted person or local emergency services.\n")
+        append("Style: 1-3 short sentences, spoken aloud, no markdown, no lists, at most one emoji.\n")
+        append("Phone control: when the user wants something done, put the steps in \"do\" as a JSON ARRAY of up to 5 ")
+        append("commands, in order. Each command must be from this list: ").append(COMMANDS).append(".\n")
+        append("Examples: \"WhatsApp pe Rahul ko hi bhej\" -> [\"open whatsapp\", \"click Rahul\", \"click message\", \"type hi\", \"click send\"]. ")
+        append("\"thoda andhera hai\" -> [\"torch on\"]. Describe buttons the way a person would (\"the blue button at the bottom right\"). ")
+        append("You cannot see the screen yourself, so keep targets simple and say if a step may need the user's help.\n")
+        append("If you truly need fresh internet information (news, prices, scores, recent events), put a short query in ")
+        append("\"search\" instead of guessing. Never invent facts, and never claim you did something you did not put in \"do\".\n")
+        append("Answer ONLY with JSON: {\"say\": \"...\", \"do\": [] or [commands], \"search\": \"\" or a query}.\n")
+        if (!name.isNullOrBlank()) append("The user's name is $name; use it naturally, not every line.\n")
         if (facts.isNotEmpty()) {
-            append("Things the user told you to remember:\n")
+            append("Things the user told you to remember (use them like a friend would):\n")
             facts.take(30).forEach { append("- ").append(it).append('\n') }
         }
     }
@@ -75,11 +84,18 @@ object Llm {
         if (start >= 0 && end > start) {
             try {
                 val o = JSONObject(t.substring(start, end + 1))
-                return Plan(o.optString("say").trim(),
-                    o.optString("do").trim().takeIf { it.isNotEmpty() && it != "null" },
+                val cmds = ArrayList<String>()
+                val d = o.opt("do")
+                if (d is JSONArray) {
+                    for (k in 0 until minOf(d.length(), 5)) {
+                        val c = d.optString(k).trim()
+                        if (c.isNotEmpty() && c != "null") cmds.add(c)
+                    }
+                } else if (d is String && d.trim().isNotEmpty() && d != "null") cmds.add(d.trim())
+                return Plan(o.optString("say").trim(), cmds,
                     o.optString("search").trim().takeIf { it.isNotEmpty() && it != "null" })
             } catch (e: Exception) { }
         }
-        return Plan(t, null, null)   // model answered in plain text: just say it
+        return Plan(t, emptyList(), null)   // model answered in plain text: just say it
     }
 }

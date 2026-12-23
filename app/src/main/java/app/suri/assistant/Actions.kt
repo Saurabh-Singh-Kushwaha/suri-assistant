@@ -70,12 +70,26 @@ object Actions {
         val plan = (res as Cloud.Result.Ok).plan
         var reply = plan.say
         var cmd: Cmd = Cmd.Say(plan.say)
-        if (plan.doCmd != null) {
-            val c = Brain.parse(plan.doCmd, mem.aliases(), null, hi)
-            if (c !is Cmd.Unknown && c !is Cmd.Sleep) {
-                cmd = c
+        if (plan.doCmds.isNotEmpty()) {
+            val outs = ArrayList<String>()
+            for ((i, line) in plan.doCmds.withIndex()) {
+                val c = Brain.parse(line, mem.aliases(), null, hi)
+                if (c is Cmd.Unknown || c is Cmd.Sleep) continue
+                if (i == 0) cmd = c
+                if (i > 0) Thread.sleep(1800)          // let the previous screen settle
                 val done = run(app, c)
-                reply = if (reply.isBlank()) done else reply + "\n" + done
+                outs.add(done)
+                if (pendingClick != null) break         // waiting for the user's yes/no
+                val failed = done.contains("can't see") || done.contains("couldn't") ||
+                    done.contains("nahi dikha") || done.contains("didn't go through")
+                if (failed) break                       // don't keep tapping after a miss
+            }
+            val last = outs.lastOrNull().orEmpty()
+            reply = when {
+                outs.isEmpty() -> reply
+                reply.isBlank() -> last
+                outs.size == 1 -> reply + "\n" + last
+                else -> reply + "\n" + last   // say + outcome of the last step
             }
         } else if (plan.search != null) {
             val found = Web.search(plan.search)
