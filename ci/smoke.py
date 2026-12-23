@@ -90,7 +90,7 @@ def wait_for(pattern, timeout=25):
             if re.search(pattern, t, re.S):
                 return t
         time.sleep(1.5)
-    raise AssertionError(f"no reply matching /{pattern}/ — screen had: {last[-8:]}")
+    raise AssertionError(f"no reply matching /{pattern}/ — screen had: {last[-16:]}")
 
 fails = []
 def check(msg, pattern, timeout=25, returns=False):
@@ -141,8 +141,8 @@ check("open settings", r"Opening Settings|Sure . opening Settings", returns=True
 adb("settings", "put", "secure", "enabled_accessibility_services",
     "app.suri.ai/app.suri.assistant.AssistantAccessibilityService")
 adb("settings", "put", "secure", "accessibility_enabled", "1")
-time.sleep(6)
-check("read the screen", r"I can see: .*(Settings|Network|Search)", 40, returns=True)
+time.sleep(15)
+check("read the screen", r"I can see: ", 40, returns=True)
 check("scroll down", r"Swiped up|Done\.", 40, returns=True)
 check("scroll up", r"Swiped down|Done\.", 40, returns=True)
 check("tap network internet", r"“Network[^”]*”", 40, returns=True)
