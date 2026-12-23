@@ -116,44 +116,6 @@ class SetupActivity : Activity() {
         col.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
 
-        // AI brain
-        val ai = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Ui.round(Ui.SURFACE, dp(16).toFloat())
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-        }
-        ai.addView(TextView(this).apply {
-            text = "AI brain (online)"; textSize = 17f; setTextColor(Ui.TEXT)
-        })
-        ai.addView(TextView(this).apply {
-            text = "Optional. Paste a free Gemini API key (aistudio.google.com) so SURI understands " +
-                "free-form English and Hinglish. When on, sentences SURI can't handle itself are " +
-                "sent to Google's Gemini together with your remembered facts. Without a key " +
-                "everything still works with the built-in commands."
-            textSize = 13f; setTextColor(Ui.MUTED); setPadding(0, dp(4), 0, dp(8))
-        })
-        val keyBox = android.widget.EditText(this).apply {
-            hint = "Gemini API key"; setHintTextColor(Ui.MUTED); setTextColor(Ui.TEXT)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(Cloud.key(this@SetupActivity)); setSingleLine()
-        }
-        val modelBox = android.widget.EditText(this).apply {
-            hint = "Model (default ${Cloud.DEFAULT_MODEL})"; setHintTextColor(Ui.MUTED)
-            setTextColor(Ui.TEXT); setSingleLine()
-            setText(prefs.getString("gemini_model", ""))
-        }
-        ai.addView(keyBox); ai.addView(modelBox)
-        ai.addView(android.widget.Button(this).apply {
-            text = "Save AI settings"
-            setOnClickListener {
-                Cloud.save(this@SetupActivity, keyBox.text.toString(), modelBox.text.toString())
-                android.widget.Toast.makeText(this@SetupActivity, "Saved", android.widget.Toast.LENGTH_SHORT).show()
-            }
-        })
-        col.addView(ai, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
-
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Ui.BG); addView(col)
         })

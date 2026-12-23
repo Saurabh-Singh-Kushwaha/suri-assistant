@@ -98,4 +98,25 @@ object Llm {
         }
         return Plan(t, emptyList(), null)   // model answered in plain text: just say it
     }
+
+    /** Request body for OpenAI-compatible chat APIs (Groq, Cerebras). */
+    fun openaiBody(model: String, system: String, history: List<Pair<Boolean, String>>, user: String): String {
+        val msgs = JSONArray()
+        msgs.put(JSONObject().put("role", "system").put("content", system))
+        for ((isUser, text) in history.takeLast(8))
+            msgs.put(JSONObject().put("role", if (isUser) "user" else "assistant").put("content", text))
+        msgs.put(JSONObject().put("role", "user").put("content", user))
+        return JSONObject().put("model", model).put("messages", msgs)
+            .put("temperature", 0.7).put("max_tokens", 400)
+            .put("response_format", JSONObject().put("type", "json_object")).toString()
+    }
+
+    fun openaiText(resp: String): String? = try {
+        JSONObject(resp).getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").getString("content")
+    } catch (e: Exception) { null }
+
+    fun openaiError(resp: String): String? = try {
+        JSONObject(resp).getJSONObject("error").optString("message").takeIf { it.isNotBlank() }
+    } catch (e: Exception) { null }
 }

@@ -56,6 +56,10 @@ jobs:
           fi
 
       - name: Build release APK and AAB
+        env:
+          SURI_GROQ_KEY: ${{ secrets.SURI_GROQ_KEY }}
+          SURI_CEREBRAS_KEY: ${{ secrets.SURI_CEREBRAS_KEY }}
+          SURI_GEMINI_KEY: ${{ secrets.SURI_GEMINI_KEY }}
         run: gradle -p . assembleRelease bundleRelease --no-daemon
 
       - name: Verify release is signed and NOT debuggable

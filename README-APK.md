@@ -44,5 +44,5 @@ opening apps, a Wikipedia answer and live weather.
   Hindi speech; those depend on your phone.
 
 
-## AI brain (optional)
-In ⚙ Setup paste a free Gemini API key. Sentences SURI's built-in rules can't handle are then understood by the AI (English/Hinglish), which can also trigger phone commands. Without a key the app works as before. Model name is editable in case Google renames it.
+## AI brain
+Online: Groq, then Cerebras, then Gemini, whichever has a key. Keys are GitHub secrets `SURI_GROQ_KEY`, `SURI_CEREBRAS_KEY`, `SURI_GEMINI_KEY` compiled in by the release build (no key box in the app). Offline or on any error, SURI quietly uses its built-in rules. Model names can be overridden in prefs if a provider renames them.

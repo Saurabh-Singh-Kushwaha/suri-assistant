@@ -41,4 +41,17 @@ class LlmTest {
         assertNull(Llm.geminiText("{}"))
         assertEquals("API key not valid", Llm.geminiError("""{"error":{"code":400,"message":"API key not valid"}}"""))
     }
+
+    @Test fun openAiFormat() {
+        val b = JSONObject(Llm.openaiBody("m1", "SYS", listOf(true to "hi", false to "hello"), "kya haal"))
+        assertEquals("m1", b.getString("model"))
+        val m = b.getJSONArray("messages")
+        assertEquals(4, m.length())
+        assertEquals("system", m.getJSONObject(0).getString("role"))
+        assertEquals("assistant", m.getJSONObject(2).getString("role"))
+        assertEquals("kya haal", m.getJSONObject(3).getString("content"))
+        assertEquals("{\"say\":\"hi\"}", Llm.openaiText("""{"choices":[{"message":{"content":"{\"say\":\"hi\"}"}}]}"""))
+        assertNull(Llm.openaiText("{}"))
+        assertEquals("bad key", Llm.openaiError("""{"error":{"message":"bad key"}}"""))
+    }
 }

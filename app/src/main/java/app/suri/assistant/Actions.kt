@@ -62,11 +62,8 @@ object Actions {
     private fun think(app: Context, text: String, mem: Memory): Pair<Cmd, String>? {
         val system = Llm.systemPrompt(mem.name(), mem.facts(), hi)
         val res = Cloud.plan(app, system, synchronized(convo) { ArrayList(convo) }, text)
-        if (res is Cloud.Result.Fail) {
-            return if (res.offline) null
-            else Cmd.Say("") to L("My AI brain had a problem (${res.message}). Check the key in ⚙ setup.",
-                "Mere AI dimaag me dikkat aayi (${res.message}). ⚙ setup me key check karo.")
-        }
+        // any failure (offline, busy, error): quietly use the built-in brain instead
+        if (res is Cloud.Result.Fail) return null
         val plan = (res as Cloud.Result.Ok).plan
         var reply = plan.say
         var cmd: Cmd = Cmd.Say(plan.say)

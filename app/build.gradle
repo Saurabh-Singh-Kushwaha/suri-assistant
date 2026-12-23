@@ -11,8 +11,12 @@ android {
         applicationId "app.suri.ai"
         minSdk 26
         targetSdk 34
-        versionCode 6
-        versionName "2.4"
+        versionCode 7
+        versionName "2.5"
+        // AI keys are injected only by the release build (GitHub secrets); empty otherwise.
+        buildConfigField "String", "GROQ_KEY", "\"${System.getenv('SURI_GROQ_KEY') ?: ''}\""
+        buildConfigField "String", "CEREBRAS_KEY", "\"${System.getenv('SURI_CEREBRAS_KEY') ?: ''}\""
+        buildConfigField "String", "GEMINI_KEY", "\"${System.getenv('SURI_GEMINI_KEY') ?: ''}\""
     }
 
     // A fixed debug key (committed on purpose; it is NOT a secret) so every
@@ -48,6 +52,10 @@ android {
             debuggable false
             if (haveReleaseKey) signingConfig signingConfigs.release
         }
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     compileOptions {
