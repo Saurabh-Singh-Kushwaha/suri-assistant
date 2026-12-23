@@ -99,10 +99,12 @@ class AssistantAccessibilityService : AccessibilityService() {
         fun walk(n: AccessibilityNodeInfo, clickAncestor: AccessibilityNodeInfo?, depth: Int) {
             if (depth > 60 || !n.isVisibleToUser) return
             val ca = if (n.isClickable) n else clickAncestor
+            // visible text, else description; the view id only names things you can act on
             val label = (n.text?.toString()?.takeIf { it.isNotBlank() }
                 ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() }
-                ?: n.viewIdResourceName?.substringAfter('/')?.replace('_', ' ') ?: "")
-                .trim().take(80)
+                ?: (if (ca != null || n.isEditable)
+                    n.viewIdResourceName?.substringAfter('/')?.replace('_', ' ') else null)
+                ?: "").trim().take(80)
             val act = ca ?: n
             if (label.isNotEmpty() || ca != null || n.isEditable) {
                 val r = Rect()

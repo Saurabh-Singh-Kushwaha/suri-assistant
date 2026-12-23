@@ -404,11 +404,12 @@ object Actions {
         val snap = svc.snapshot()
             ?: return L("I can't read this screen (some apps block it).", "Yeh screen padh nahi pa raha.")
         if (snap.pkg == svc.packageName) return ownScreen()
-        val labels = snap.elems.map { it.label }.filter { it.isNotBlank() }.distinct()
+        val labels = snap.elems.map { it.label }
+            .filter { it.isNotBlank() && !it.contains("container") && !it.contains("app bar") }.distinct()
         if (labels.isEmpty()) return L("I can see the screen but nothing with text on it.",
             "Screen dikh rahi hai par koi text nahi hai.")
         val shown = labels.take(14)
-        return L("I can see: ", "Screen par yeh dikh raha hai: ") + shown.joinToString(", ") +
+        return L("I can see:", "Screen par yeh dikh raha hai:") + " " + shown.joinToString(", ") +
             (if (labels.size > shown.size) " … and ${labels.size - shown.size} more." else ".")
     }
 }
