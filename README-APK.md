@@ -42,3 +42,7 @@ opening apps, a Wikipedia answer and live weather.
   recogniser can't share its audio, so it made commands unreliable.
 * The emulator test can't test the real microphone, speaker, flash LED or
   Hindi speech; those depend on your phone.
+
+
+## AI brain (optional)
+In ⚙ Setup paste a free Gemini API key. Sentences SURI's built-in rules can't handle are then understood by the AI (English/Hinglish), which can also trigger phone commands. Without a key the app works as before. Model name is editable in case Google renames it.

@@ -47,8 +47,47 @@ object Actions {
             }
         }
         val cmd = Brain.parse(text, mem.aliases(), pending, hi)
+        // rules didn't understand it -> let the AI brain try (free-form language)
+        if (cmd is Cmd.Unknown && Cloud.enabled(app)) {
+            val r = think(app, text, mem)
+            if (r != null) { pending = null; return r }
+        }
         pending = if (cmd is Cmd.Unknown) cmd.query else null
         return cmd to run(app, cmd)
+    }
+
+    private val convo = java.util.ArrayList<Pair<Boolean, String>>()
+
+    /** Ask the AI; returns null if it couldn't (then the old search offer is used). */
+    private fun think(app: Context, text: String, mem: Memory): Pair<Cmd, String>? {
+        val system = Llm.systemPrompt(mem.name(), mem.facts(), hi)
+        val res = Cloud.plan(app, system, synchronized(convo) { ArrayList(convo) }, text)
+        if (res is Cloud.Result.Fail) {
+            return if (res.offline) null
+            else Cmd.Say("") to L("My AI brain had a problem (${res.message}). Check the key in ⚙ setup.",
+                "Mere AI dimaag me dikkat aayi (${res.message}). ⚙ setup me key check karo.")
+        }
+        val plan = (res as Cloud.Result.Ok).plan
+        var reply = plan.say
+        var cmd: Cmd = Cmd.Say(plan.say)
+        if (plan.doCmd != null) {
+            val c = Brain.parse(plan.doCmd, mem.aliases(), null, hi)
+            if (c !is Cmd.Unknown && c !is Cmd.Sleep) {
+                cmd = c
+                val done = run(app, c)
+                reply = if (reply.isBlank()) done else reply + "\n" + done
+            }
+        } else if (plan.search != null) {
+            val found = Web.search(plan.search)
+            reply = if (reply.isBlank()) found else reply + "\n\n" + found
+            cmd = Cmd.Ask(plan.search)
+        }
+        if (reply.isBlank()) return null
+        synchronized(convo) {
+            convo.add(true to text); convo.add(false to plan.say.ifBlank { reply })
+            while (convo.size > 12) convo.removeAt(0)
+        }
+        return cmd to reply
     }
 
     @Volatile private var hi = false
@@ -75,7 +114,7 @@ object Actions {
         }
     }
 
-    fun resetConversation() { pending = null; pendingClick = null }
+    fun resetConversation() { pending = null; pendingClick = null; synchronized(convo) { convo.clear() } }
 
     fun run(ctx: Context, cmd: Cmd): String = try {
         exec(ctx, cmd)
