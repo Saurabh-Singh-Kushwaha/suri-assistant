@@ -36,6 +36,12 @@ sealed class Cmd {
     object ListMemory : Cmd()
     data class Recall(val question: String) : Cmd()
     data class Teach(val trigger: String, val action: String) : Cmd()
+    // screen reading / control
+    data class Click(val target: String, val long: Boolean = false) : Cmd()
+    data class TypeText(val text: String) : Cmd()
+    /** [dir] is the direction the FINGER moves: left/right/up/down. */
+    data class Swipe(val dir: String) : Cmd()
+    object ReadScreen : Cmd()
 }
 
 /** Understands English + Hinglish commands and turns them into [Cmd]. */
@@ -103,6 +109,20 @@ object Brain {
         return if (t.isBlank()) norm(q) else t
     }
 
+    /** swipe X = finger goes X; scroll X = content goes X, so the finger goes the other way. */
+    private fun fingerDir(verb: String, word: String): String {
+        val d = when (word) {
+            "upar" -> "up"; "neeche", "niche" -> "down"
+            "daayein", "dayen" -> "right"; "baayein", "bayen" -> "left"
+            else -> word
+        }
+        if (verb == "swipe") return d
+        return when (d) { "down" -> "up"; "up" -> "down"; "left" -> "right"; else -> "left" }
+    }
+
+    fun isYes(raw: String) = norm(raw) in YES
+    fun isNo(raw: String) = norm(raw) in NO
+
     // ---- the parser ---------------------------------------------------------
     private val YES = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay",
         "haan", "han", "ha", "haa", "kar do", "karo", "search", "go ahead",
@@ -115,7 +135,8 @@ object Brain {
      * @param pending  the topic SURI just offered to search for; a "yes" runs it
      */
     fun parse(raw: String, aliases: Map<String, String> = emptyMap(),
-              pending: String? = null): Cmd {
+              pending: String? = null, hiIn: Boolean? = null): Cmd {
+        val hi = hiIn ?: Lang.isHinglish(raw)
         // teaching needs the commas, so look at the raw text first
         val rl = raw.lowercase().trim()
         Regex("^(?:when i say|if i say|jab main kahun)\\s+(.+?)\\s*(?:,|\\bthen\\b|\\bdo\\b|\\brun\\b)\\s+(.+)$")
@@ -146,21 +167,22 @@ object Brain {
         // small talk
         if (t in setOf("hi", "hello", "hey", "hii", "hey there", "yo",
                 "namaste", "good morning", "good afternoon", "good evening"))
-            return Cmd.Say("Hello! I'm SURI 👻 — what can I do for you?")
+            return Cmd.Say(Lang.t(hi, "Hello! I'm SURI 👻 — what can I do for you?|Hey there! SURI here 👻 — what do you need?|Hi! Ready when you are.", "Namaste! Main SURI hoon 👻 — bataiye, kya karun?|Haan boliye! SURI haazir hai 👻|Hello! Kya kaam hai?"))
         if (t in setOf("thanks", "thank you", "thx", "shukriya", "dhanyavad",
                 "thanks a lot", "thank you so much"))
-            return Cmd.Say("Anytime! 👻")
+            return Cmd.Say(Lang.t(hi, "Anytime! 👻|You're welcome!|Happy to help!", "Koi baat nahi! 👻|Aapka swagat hai!|Kabhi bhi bolo!"))
         if (t in setOf("who are you", "what are you", "your name",
                 "what is your name", "what's your name", "tum kaun ho",
                 "aap kaun ho", "introduce yourself"))
-            return Cmd.Say("I'm SURI 👻 — your phone assistant. I control " +
-                "your phone and look things up on the web.")
+            return Cmd.Say(Lang.t(hi, "I'm SURI 👻 — your phone assistant. I control " +
+                "your phone and look things up on the web.", "Main SURI hoon 👻 — aapka phone assistant. " +
+                "Phone chalata hoon aur zarurat par web par dhundta hoon."))
         if (t in setOf("help", "what can you do", "commands", "what do you do",
                 "kya kar sakte ho", "what can i say"))
             return Cmd.Say(HELP)
         if (t in setOf("how are you", "how are you doing", "kaise ho",
                 "how do you do"))
-            return Cmd.Say("I'm doing great, thanks for asking! What can I do for you?")
+            return Cmd.Say(Lang.t(hi, "I'm doing great, thanks for asking! What can I do for you?|All good here! What shall we do?", "Main badhiya hoon, shukriya! Aap bataiye, kya karun?|Ekdum mast! Bolo, kya karna hai?"))
         if (JOKE_WORDS.any { it in w } && t.length < 30) return Cmd.Joke
 
         // memory: teach SURI things about you
@@ -272,6 +294,38 @@ object Brain {
                 (question || t.startsWith("do you remember") ||
                     t.startsWith("tell me") || has("kya", "kaun"))))
             return Cmd.Recall(t)
+
+        // screen reading / control
+        if (Regex("^(?:what(?:'s|s| is)? (?:is )?(?:on )?(?:the |my )?screen|read (?:the |my )?screen|" +
+                "what do you see|(?:the |my )?screen (?:par|pe) kya hai|screen padho|screen batao)$")
+                .containsMatchIn(t) || t == "read screen" || t == "whats on screen")
+            return Cmd.ReadScreen
+        Regex("^(?:please )?(swipe|scroll)\\s+(left|right|up|down|upar|neeche|niche|daayein|dayen|baayein|bayen)(?: karo| kar do)?$")
+            .find(t)?.let { return Cmd.Swipe(fingerDir(it.groupValues[1], it.groupValues[2])) }
+        Regex("^(left|right|up|down|upar|neeche|niche|daayein|dayen|baayein|bayen)\\s+(swipe|scroll)(?: karo| kar do)?$")
+            .find(t)?.let { return Cmd.Swipe(fingerDir(it.groupValues[2], it.groupValues[1])) }
+        Regex("^(swipe|scroll)\\s+(?:karo|kar do)\\s*(left|right|up|down|upar|neeche)?$").find(t)?.let {
+            if (it.groupValues[2].isNotEmpty())
+                return Cmd.Swipe(fingerDir(it.groupValues[1], it.groupValues[2]))
+        }
+        Regex("^(?:please )?(?:type|likho)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw.trim())?.let {
+            val x = it.groupValues[1].trim()
+            if (x.isNotEmpty()) return Cmd.TypeText(x)
+        }
+        Regex("^(?:please )?(long press|long tap|long click|press and hold|hold)\\s+(?:on )?(.+)$").find(t)?.let {
+            return Cmd.Click(it.groupValues[2], true)
+        }
+        Regex("^(?:please )?(?:click|tap|press|select|choose|hit|touch)\\s+(?:on )?(.+)$").find(t)?.let {
+            val x = it.groupValues[1].trim()
+            when (x) {
+                "back", "the back button", "back button" -> return Cmd.Back
+                "home", "the home button", "home button" -> return Cmd.Home
+                "recents", "recent apps" -> return Cmd.Recents
+            }
+            return Cmd.Click(x)
+        }
+        Regex("^(.+?)\\s+(?:ko\\s+)?(?:dabao|daba do|dabado|dabayein|click karo|tap karo|press karo|click kar do|tap kar do)$")
+            .find(t)?.let { return Cmd.Click(it.groupValues[1].trim()) }
 
         // phone navigation
         if (t in setOf("back", "go back", "press back", "peeche jao")) return Cmd.Back

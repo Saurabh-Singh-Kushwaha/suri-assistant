@@ -29,10 +29,39 @@ object Actions {
     fun process(ctx: Context, text: String): Pair<Cmd, String> {
         val app = ctx.applicationContext
         val mem = MemStore.get(app)
-        val cmd = Brain.parse(text, mem.aliases(), pending)
+        // language follows the user: Hinglish in -> Hinglish out (sticky for short replies)
+        if (Lang.isHinglish(text)) hi = true
+        else if (text.trim().split(Regex("\\s+")).size >= 3) hi = false
+        // a sensitive tap is waiting for yes / no
+        val pc = pendingClick
+        if (pc != null) {
+            pendingClick = null
+            if (Brain.isYes(text)) {
+                val r = try { doClick(pc.first, pc.second) } catch (e: Throwable) { fail(e) }
+                return Cmd.Say(r) to r
+            }
+            if (Brain.isNo(text)) {
+                val r = L("Okay, I won't tap it.|Cancelled — nothing was tapped.",
+                    "Theek hai, nahi dabaunga.|Cancel kar diya — kuch nahi dabaya.")
+                return Cmd.Say(r) to r
+            }
+        }
+        val cmd = Brain.parse(text, mem.aliases(), pending, hi)
         pending = if (cmd is Cmd.Unknown) cmd.query else null
         return cmd to run(app, cmd)
     }
+
+    @Volatile private var hi = false
+    /** Sensitive tap waiting for a yes: (what to tap, long press?) */
+    @Volatile private var pendingClick: Pair<Target, Boolean>? = null
+    private fun L(en: String, hin: String = en) = Lang.t(hi, en, hin)
+    private fun fail(e: Throwable) = L("That didn't work: ${e.message ?: e.javaClass.simpleName}",
+        "Yeh nahi ho paya: ${e.message ?: e.javaClass.simpleName}")
+
+    fun confirmTaps(ctx: Context): Boolean =
+        ctx.applicationContext.getSharedPreferences("suri_settings", Context.MODE_PRIVATE)
+            .getBoolean("confirm_taps", true)
+
 
     /** Parse + run off the main thread; [done] is called on a worker thread. */
     fun handle(ctx: Context, text: String, done: (String) -> Unit) {
@@ -46,18 +75,30 @@ object Actions {
         }
     }
 
-    fun resetConversation() { pending = null }
+    fun resetConversation() { pending = null; pendingClick = null }
 
     fun run(ctx: Context, cmd: Cmd): String = try {
         exec(ctx, cmd)
     } catch (e: SecurityException) {
-        "Android blocked that — a permission is missing (open ⚙ to check)."
+        L("Android blocked that — a permission is missing (open ⚙ to check).",
+            "Android ne rok diya — koi permission baaki hai (⚙ me check karo).")
     } catch (e: Exception) {
-        "That didn't work: ${e.message ?: e.javaClass.simpleName}"
+        fail(e)
     }
 
     private fun exec(ctx: Context, cmd: Cmd): String = when (cmd) {
         is Cmd.Say -> cmd.text
+        is Cmd.Click -> clickCmd(ctx, cmd)
+        is Cmd.TypeText -> screenOr {
+            if (it.typeText(cmd.text)) L("Typed it.|Done, typed.", "Likh diya.|Type kar diya.")
+            else L("I couldn't find a text box to type in.", "Type karne ke liye text box nahi mila.")
+        }
+        is Cmd.Swipe -> screenOr { svc ->
+            leaveSuri(svc)
+            if (svc.swipe(cmd.dir)) L("Swiped ${cmd.dir}.|Done.", "Swipe kar diya (${cmd.dir}).|Ho gaya.")
+            else L("The swipe didn't go through.", "Swipe nahi ho paya.")
+        }
+        Cmd.ReadScreen -> screenOr { svc -> readScreen(svc) }
         is Cmd.Torch -> torch(ctx, cmd.on)
         is Cmd.Volume -> volume(ctx, cmd.level)
         is Cmd.Brightness -> brightness(ctx, cmd.level)
@@ -75,19 +116,19 @@ object Actions {
             else Web.weather(cmd.place)
         is Cmd.Ask -> Web.search(cmd.query)
         is Cmd.Unknown ->
-            "I don't have an answer for that yet. Want me to search the web for " +
-                "“${cmd.query}”? Say yes — or teach me with “remember that …”."
+            L("I don't have an answer for that yet. Want me to search the web for “${cmd.query}”? Say yes — or teach me with “remember that …”.",
+                "Iska jawab mere paas abhi nahi hai. Kya main web par “${cmd.query}” search karun? Haan bolo — ya mujhe sikhao: “remember that …”.")
         is Cmd.Remember ->
-            if (MemStore.get(ctx).addFact(cmd.fact)) "Got it — I'll remember: “${cmd.fact}”."
-            else "I already know that."
+            if (MemStore.get(ctx).addFact(cmd.fact)) L("Got it — I'll remember: “${cmd.fact}”.|Noted! I'll remember: “${cmd.fact}”.", "Samajh gaya — yaad rakhunga: “${cmd.fact}”.|Theek hai, yaad rakh liya: “${cmd.fact}”.")
+            else L("I already know that.", "Yeh to mujhe pehle se pata hai.")
         is Cmd.SetName -> {
             MemStore.get(ctx).setName(cmd.name)
-            "Nice to meet you, ${cmd.name}! 👻"
+            L("Nice to meet you, ${cmd.name}! 👻|Great to meet you, ${cmd.name}! 👻", "Aapse milke achha laga, ${cmd.name}! 👻|Namaste ${cmd.name}! Ab yaad rahega. 👻")
         }
         is Cmd.Forget -> {
             val n = MemStore.get(ctx).forget(cmd.what)
-            if (n > 0) "Done — I forgot $n thing${if (n == 1) "" else "s"}."
-            else "I don't have anything like that."
+            if (n > 0) L("Done — I forgot $n thing${if (n == 1) "" else "s"}.", "Ho gaya — maine $n cheez bhula di.")
+            else L("I don't have anything like that.", "Aisa kuch mere paas nahi hai.")
         }
         Cmd.ListMemory -> {
             val m = MemStore.get(ctx)
@@ -136,8 +177,8 @@ object Actions {
             launch(ctx, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             "Opened Bluetooth settings — toggle it there."
         }
-        Cmd.Back -> global(AssistantAccessibilityService.BACK, "Went back.")
-        Cmd.Home -> global(AssistantAccessibilityService.HOME, "Home.")
+        Cmd.Back -> global(AssistantAccessibilityService.BACK, L("Went back.|Back.", "Peeche aa gaya.|Back kar diya."))
+        Cmd.Home -> global(AssistantAccessibilityService.HOME, L("Home.|Going home.", "Home par aa gaya.|Home."))
         Cmd.Recents -> global(AssistantAccessibilityService.RECENTS, "Recent apps.")
         Cmd.Paste ->
             if (AssistantAccessibilityService.pasteIntoFocused()) "Pasted."
@@ -184,7 +225,7 @@ object Actions {
         val target = want ?: !torchOn
         cm.setTorchMode(id, target)
         torchOn = target
-        return if (target) "Torch on. 🔦" else "Torch off."
+        return if (target) L("Torch on. 🔦|Torch on — let there be light! 🔦", "Torch on kar di. 🔦|Torch on ho gayi — ujala! 🔦") else L("Torch off.|Torch off — back to the dark.", "Torch off kar di.|Torch band ho gayi.")
     }
 
     // ---- volume / brightness ---------------------------------------------------
@@ -201,8 +242,8 @@ object Actions {
             Level.UP -> am.adjustStreamVolume(s, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
             Level.DOWN -> am.adjustStreamVolume(s, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
         }
-        return if (level == Level.MUTE) "Muted."
-        else "Volume ${am.getStreamVolume(s)} of $max."
+        return if (level == Level.MUTE) L("Muted.", "Mute kar diya.")
+        else L("Volume ${am.getStreamVolume(s)} of $max.", "Volume ${am.getStreamVolume(s)} / $max ho gaya.")
     }
 
     private fun brightness(ctx: Context, level: Level): String {
@@ -233,7 +274,7 @@ object Actions {
             BatteryManager.BATTERY_STATUS_FULL -> "full"
             else -> "not charging"
         }
-        return "Battery is at $pct%, $state."
+        return L("Battery is at $pct%, $state.|Your battery is at $pct% and $state.", "Battery $pct% hai, $state.|Abhi battery $pct% hai ($state).")
     }
 
     private fun clipboard(ctx: Context): String {
@@ -279,7 +320,7 @@ object Actions {
         val intent = pm.getLaunchIntentForPackage(hit.second)
             ?: return "I found ${hit.first} but couldn't launch it."
         launch(ctx, intent)
-        return "Opening ${hit.first}."
+        return L("Opening ${hit.first}.|Sure — opening ${hit.first}.", "${hit.first} khol raha hoon.|Ye lo, ${hit.first} khul gaya.")
     }
 
     private fun dial(ctx: Context, target: String): String {
@@ -292,4 +333,73 @@ object Actions {
     private fun global(action: Int, ok: String) =
         if (AssistantAccessibilityService.performGlobal(action)) ok
         else "That needs the accessibility service — turn it on in ⚙ setup."
+
+    // ---- screen reading / control (accessibility) ----------------------------------
+    private fun screenOr(f: (AssistantAccessibilityService) -> String): String {
+        val svc = AssistantAccessibilityService.instance
+            ?: return L("I need the accessibility service for that — turn it on in ⚙ setup.",
+                "Iske liye accessibility service chahiye — ⚙ setup me on karo.")
+        return f(svc)
+    }
+
+    /** If SURI is the app on screen, step back to whatever was behind it. */
+    private fun leaveSuri(svc: AssistantAccessibilityService) {
+        if (svc.suriInFront()) {
+            svc.performGlobalAction(AssistantAccessibilityService.BACK)
+            Thread.sleep(1100)
+        }
+    }
+
+    private fun clickCmd(ctx: Context, cmd: Cmd.Click): String = screenOr { svc ->
+        val tg = ScreenLogic.parseTarget(cmd.target)
+        leaveSuri(svc)
+        val snap = svc.snapshot()
+            ?: return@screenOr L("I can't read this screen (some apps block it).",
+                "Yeh screen padh nahi pa raha (kuch apps rokte hain).")
+        val colorOf: (Elem) -> String? =
+            if (tg.color != null) (svc.colorLookup(snap) ?: { _ -> tg.color }) else { _ -> null }
+        when (val p = ScreenLogic.resolve(snap.elems, tg, snap.w, snap.h, colorOf)) {
+            is Pick.NotFound -> L(p.reason, "Mujhe screen par “${cmd.target}” nahi dikha.")
+            is Pick.Found -> {
+                val label = p.elem.label.ifBlank { cmd.target }
+                if (confirmTaps(ctx) && ScreenLogic.isSensitive(label)) {
+                    pendingClick = tg to cmd.long
+                    L("That looks like “$label”. Should I really tap it? Say yes or no.",
+                        "Yeh “$label” lag raha hai. Pakka dabau? Haan ya na bolo.")
+                } else tapFound(svc, snap, p.elem, label, cmd.long)
+            }
+        }
+    }
+
+    /** After a "yes": look again and tap (the screen may have changed). */
+    private fun doClick(tg: Target, long: Boolean): String = screenOr { svc ->
+        leaveSuri(svc)
+        val snap = svc.snapshot() ?: return@screenOr L("I can't read this screen.", "Screen padh nahi pa raha.")
+        val colorOf: (Elem) -> String? =
+            if (tg.color != null) (svc.colorLookup(snap) ?: { _ -> tg.color }) else { _ -> null }
+        when (val p = ScreenLogic.resolve(snap.elems, tg, snap.w, snap.h, colorOf)) {
+            is Pick.NotFound -> p.reason
+            is Pick.Found -> tapFound(svc, snap, p.elem, p.elem.label.ifBlank { tg.text }, long)
+        }
+    }
+
+    private fun tapFound(svc: AssistantAccessibilityService,
+                         snap: AssistantAccessibilityService.Snap,
+                         e: Elem, label: String, long: Boolean): String =
+        if (svc.tap(snap, e, long))
+            L(if (long) "Long-pressed “$label”.|Held “$label”." else "Tapped “$label”.|Clicked “$label”.|Done — “$label” pressed.",
+                if (long) "“$label” ko dabaye rakha.|“$label” long press kar diya." else "“$label” daba diya.|“$label” par tap kar diya.|Ho gaya — “$label” dab gaya.")
+        else L("I found “$label” but the tap didn't go through.", "“$label” mila par tap nahi ho paya.")
+
+    private fun readScreen(svc: AssistantAccessibilityService): String {
+        leaveSuri(svc)
+        val snap = svc.snapshot()
+            ?: return L("I can't read this screen (some apps block it).", "Yeh screen padh nahi pa raha.")
+        val labels = snap.elems.map { it.label }.filter { it.isNotBlank() }.distinct()
+        if (labels.isEmpty()) return L("I can see the screen but nothing with text on it.",
+            "Screen dikh rahi hai par koi text nahi hai.")
+        val shown = labels.take(14)
+        return L("I can see: ", "Screen par yeh dikh raha hai: ") + shown.joinToString(", ") +
+            (if (labels.size > shown.size) " … and ${labels.size - shown.size} more." else ".")
+    }
 }

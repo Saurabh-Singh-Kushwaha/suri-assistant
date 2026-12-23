@@ -101,6 +101,18 @@ class SetupActivity : Activity() {
             }
         }
         card.addView(handsFree)
+        card.addView(TextView(this).apply {
+            text = "Screen control: say \"click send\", \"tap the blue button at bottom right\", " +
+                "\"swipe left\", \"scroll down\" or \"what's on the screen\". Needs accessibility."
+            textSize = 13f; setTextColor(Ui.MUTED)
+            setPadding(0, dp(14), 0, dp(8))
+        })
+        val prefs = getSharedPreferences("suri_settings", MODE_PRIVATE)
+        card.addView(Switch(this).apply {
+            text = "Ask before sensitive taps (send, pay, delete…)"; setTextColor(Ui.TEXT)
+            isChecked = prefs.getBoolean("confirm_taps", true)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("confirm_taps", on).apply() }
+        })
         col.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
 

@@ -19,6 +19,7 @@ answers. No Termux, no other app, no API key.
 | "play despacito on youtube" | YouTube search |
 | "call 98765 43210" | opens the dialer prefilled |
 | "go back / home / recent apps / paste" | needs the Accessibility setting |
+| "click send", "tap the blue button bottom right", "swipe left", "scroll down", "type hello", "what's on the screen" (also Hinglish: "send ko dabao", "neeche scroll karo") | needs the Accessibility setting; sensitive taps ask yes/no first |
 
 ## Use
 * **Chat:** type and press send, or tap 🎙, speak, and watch your words appear

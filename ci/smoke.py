@@ -127,7 +127,7 @@ print("screen texts:", texts(root)[:12])
 assert ok, "chat screen never appeared"
 assert any("SURI" in t for t in texts(root)), "header missing"
 
-check("hello", r"Hello! I'm SURI")
+check("hello", r"Hello! I'm SURI|Hey there! SURI here|Hi! Ready when you are")
 check("what is 12 times 7", r"12 × 7 = 84")
 check("what time is it", r"It's \d{1,2}:\d\d")
 check("what is the date today", r"Today is ")
@@ -135,9 +135,24 @@ check("battery", r"Battery is at \d+%")
 check("volume up", r"Volume \d+ of \d+")
 check("torch on", r"Torch on|can't find a flash|no camera")
 check("torch off", r"Torch off|can't find a flash|no camera")
-check("open settings", r"Opening Settings", returns=True)
+check("open settings", r"Opening Settings|Sure . opening Settings", returns=True)
+
+# ---- Phase 2: screen reading + control through the accessibility service ----
+adb("settings", "put", "secure", "enabled_accessibility_services",
+    "app.suri.ai/app.suri.assistant.AssistantAccessibilityService")
+adb("settings", "put", "secure", "accessibility_enabled", "1")
+time.sleep(6)
+check("read the screen", r"I can see: .*(Settings|Network|Search)", 40, returns=True)
+check("scroll down", r"Swiped up|Done\.", 40, returns=True)
+check("scroll up", r"Swiped down|Done\.", 40, returns=True)
+check("tap network internet", r"Tapped|Clicked|Done . .Network|Network.*pressed", 40, returns=True)
+check("tap the purple unicorn button", r"can.t see|couldn.t see|nothing", 40, returns=True)
+adb("am", "start", "-n", ACT); time.sleep(2)
+check("torch chalu karo", r"Torch on kar di|Torch on ho gayi|can.t find a flash|no camera")
+check("namaste", r"Namaste! Main SURI|haazir|Kya kaam")
+
 check("tell me a joke", r"ghosts lie|didn't laugh|therapy|Boo-berries")
-check("remember that my favourite colour is blue", r"Got it")
+check("remember that my favourite colour is blue", r"Got it|Noted!")
 check("what is my favourite colour", r"Your favourite colour is blue")
 check("when I say my number, 6 times 7", r"my number.*6 times 7")
 check("my number", r"6 × 7 = 42")                          # custom command works

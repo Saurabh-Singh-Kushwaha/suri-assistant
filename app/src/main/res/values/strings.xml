@@ -4,5 +4,5 @@
     <string name="notif_title">SURI is listening</string>
     <string name="notif_text">Say Hey SURI and a command. Tap to open, or use Stop.</string>
     <string name="notif_channel">suri</string>
-    <string name="a11y_description">Lets SURI press back, home and recents, and paste the clipboard into the focused text field. It does not read or store screen content.</string>
+    <string name="a11y_description">Lets SURI press back, home and recents, paste, and — only when you ask — read the labels on the screen and tap, type or swipe for you. Screen content is used on the phone for that one command and is never stored or sent anywhere.</string>
 </resources>
