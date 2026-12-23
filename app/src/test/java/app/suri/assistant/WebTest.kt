@@ -7,41 +7,45 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebTest {
-    private val wiki = """{"batchcomplete":"","query":{"pages":{
-        "111":{"pageid":111,"title":"Black hole (disambiguation)","index":2,"extract":"Other uses."},
-        "222":{"pageid":222,"title":"Black hole","index":1,"extract":"A black hole is a region of spacetime where gravity is so strong that nothing can escape from it."}}}}"""
+    private val html = """
+      <div class="result results_links results_links_deep web-result ">
+        <h2 class="result__title">
+          <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fen.example.org%2Fblack_hole&amp;rut=abc">Black hole - Example</a>
+        </h2>
+        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=x">A <b>black hole</b> is a region of spacetime where gravity is so strong &amp; nothing escapes.</a>
+      </div>
+      <div class="result results_links">
+        <h2 class="result__title">
+          <a rel="nofollow" class="result__a" href="https://second.example.com/page">Second result</a>
+        </h2>
+      </div>
+      <div class="result result--ad"><a class="result__a" href="//duckduckgo.com/y.js?ad_provider=x">Sponsored</a></div>
+    """
 
-    @Test fun wikiPicksBestRankedPage() {
-        val a = Web.parseWiki(wiki)!!
-        assertTrue(a.startsWith("A black hole is a region"))
-        assertTrue(a.contains("https://en.wikipedia.org/wiki/Black_hole"))
+    @Test fun parsesSearchResults() {
+        val hits = Web.parseResults(html)
+        assertEquals(2, hits.size)                       // the ad is dropped
+        assertEquals("Black hole - Example", hits[0].title)
+        assertEquals("https://en.example.org/black_hole", hits[0].url)
+        assertTrue(hits[0].snippet.startsWith("A black hole is a region"))
+        assertTrue(hits[0].snippet.contains("strong & nothing"))
+        assertEquals("", hits[1].snippet)
     }
 
-    @Test fun wikiNoResults() {
-        assertNull(Web.parseWiki("""{"batchcomplete":""}"""))
+    @Test fun searchFormatsAnswer() {
+        val r = Web.search("black hole") { html }
+        assertTrue(r.startsWith("Here's what I found for “black hole”:"))
+        assertTrue(r.contains("1. Black hole - Example"))
+        assertTrue(r.contains("https://second.example.com/page"))
     }
 
-    @Test fun ddgAbstractAndAnswer() {
-        val a = Web.parseDdg("""{"Answer":"","AbstractText":"Albert Einstein was a physicist.","AbstractSource":"Wikipedia","AbstractURL":"https://en.wikipedia.org/wiki/Albert_Einstein"}""")!!
-        assertTrue(a.startsWith("Albert Einstein was a physicist."))
-        assertTrue(a.contains("Source: Wikipedia"))
-        assertEquals("42", Web.parseDdg("""{"Answer":"42","AbstractText":""}"""))
-        assertNull(Web.parseDdg("""{"Answer":"","AbstractText":"","Definition":""}"""))
-        // DDG sometimes returns Answer as an object
-        assertNull(Web.parseDdg("""{"Answer":{"x":1},"AbstractText":""}"""))
-    }
-
-    @Test fun answerFallsBackToWikipedia() {
-        val r = Web.answer("what is a black hole") { url ->
-            if (url.contains("duckduckgo")) """{"AbstractText":""}""" else wiki
-        }
-        assertTrue(r.startsWith("A black hole is a region"))
-    }
-
-    @Test fun answerOfflineAndNotFound() {
-        assertEquals(Web.OFFLINE, Web.answer("anything") { throw IOException("down") })
-        val r = Web.answer("zzzxqj") { """{"AbstractText":""}""" }
-        assertTrue(r.contains("google zzzxqj"))
+    @Test fun searchOfflineBlockedAndNoWikipedia() {
+        assertEquals(Web.OFFLINE, Web.search("anything") { throw IOException("down") })
+        val blocked = Web.search("zzz") { "<html>captcha</html>" }
+        assertTrue(blocked.contains("google zzz"))
+        val urls = ArrayList<String>()
+        Web.search("x") { u -> urls.add(u); html }
+        assertTrue(urls.size == 1 && urls[0].contains("duckduckgo") && !urls[0].contains("wikipedia"))
     }
 
     @Test fun weather() {

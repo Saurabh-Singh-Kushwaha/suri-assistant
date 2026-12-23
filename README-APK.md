@@ -11,7 +11,9 @@ answers. No Termux, no other app, no API key.
 | "battery", "what time is it", "what is today's date" | phone info |
 | "weather in Delhi" | live weather (open-meteo) |
 | "12 times 7", "what is 100 divided by 4" | calculator |
-| "who is Albert Einstein", "what is a black hole", "search …" | web answer (DuckDuckGo → Wikipedia) |
+| "search black holes" (or say "yes" when SURI offers) | top web results (DuckDuckGo) — only when you ask |
+| "remember that …", "my name is …", "what do you remember", "forget …" | memory (kept on the phone) |
+| "when I say party mode, torch on" | your own custom commands |
 | "google best phones" | opens Google in your browser |
 | "open YouTube / WhatsApp / <any installed app>" | launches the app |
 | "play despacito on youtube" | YouTube search |
@@ -34,8 +36,7 @@ and chats with it (`ci/smoke.py`): maths, time, battery, volume, torch,
 opening apps, a Wikipedia answer and live weather.
 
 ## Honest limits
-* No AI model: answers are Wikipedia/DuckDuckGo summaries, so open-ended
-  or opinion questions may say "I couldn't find a clear answer".
+* No AI model yet (planned): unknown questions get an offer to search the web.
 * Voice-lock (speaker verification) was removed: Android's speech
   recogniser can't share its audio, so it made commands unreliable.
 * The emulator test can't test the real microphone, speaker, flash LED or

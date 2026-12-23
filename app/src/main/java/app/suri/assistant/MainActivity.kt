@@ -20,6 +20,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 
@@ -73,15 +74,14 @@ class MainActivity : Activity() {
         status = TextView(this).apply { textSize = 12f; setTextColor(Ui.MINT); text = "● ready" }
         titleCol.addView(status)
         header.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        speakBtn = iconButton("🔊", "Toggle spoken replies") {
+        speakBtn = iconButton("🔊", "Toggle spoken replies") { _ ->
             speakReplies = !speakReplies
             speakBtn.text = if (speakReplies) "🔊" else "🔇"
             if (!speakReplies) speaker.stop()
         }
         header.addView(speakBtn)
-        header.addView(iconButton("⚙", "Setup") {
-            startActivity(Intent(this, SetupActivity::class.java))
-        })
+        header.addView(iconButton("＋", "New chat") { newChat() })
+        header.addView(iconButton("⋮", "More options") { v -> showMenu(v) })
         root.addView(header)
 
         // messages
@@ -99,7 +99,8 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
         for (c in listOf("Torch on", "Torch off", "Battery", "What time is it",
-            "Weather in Delhi", "Who is Albert Einstein", "12 times 7", "Open YouTube")) {
+            "Weather in Delhi", "Search black holes", "12 times 7", "Open YouTube",
+            "What do you remember")) {
             chipRow.addView(TextView(this).apply {
                 text = c; textSize = 13f; setTextColor(Ui.TEXT)
                 contentDescription = "Suggestion: $c"
@@ -141,17 +142,51 @@ class MainActivity : Activity() {
         setContentView(root)
         if (ChatStore.all().isEmpty()) {
             ChatStore.add(Msg(false, "Hi, I'm SURI 👻\nType below or tap 🎙 and talk. " +
-                "Try “torch on”, “weather in Delhi” or “who is Albert Einstein”."))
+                "Try “torch on”, “weather in Delhi”, “search black holes”, or teach me: " +
+                "“remember that my favourite colour is blue”."))
         }
     }
 
-    private fun iconButton(t: String, desc: String, onClick: () -> Unit) =
+    private fun iconButton(t: String, desc: String, onClick: (View) -> Unit) =
         TextView(this).apply {
             text = t; textSize = 22f; gravity = Gravity.CENTER
+            setTextColor(Ui.TEXT)
             contentDescription = desc
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            setOnClickListener { onClick() }
+            setOnClickListener { onClick(it) }
         }
+
+    private fun newChat() {
+        stopVoice()
+        speaker.stop()
+        Actions.resetConversation()
+        ChatStore.clear()
+        list.removeAllViews()
+        thinking = null
+        ChatStore.add(Msg(false, "New chat 👻 — what's up?"))
+    }
+
+    private fun showMenu(anchor: View) {
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 1, 0, "What do you remember?")
+        m.menu.add(0, 2, 1, "Change voice")
+        m.menu.add(0, 3, 2, "Voice: deeper")
+        m.menu.add(0, 4, 3, "Voice: higher")
+        m.menu.add(0, 5, 4, "Clear chat history")
+        m.menu.add(0, 6, 5, "Setup & permissions")
+        m.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> send("what do you remember")
+                2 -> note(speaker.nextVoice())
+                3 -> note(speaker.deeper())
+                4 -> note(speaker.higher())
+                5 -> newChat()
+                6 -> startActivity(Intent(this, SetupActivity::class.java))
+            }
+            true
+        }
+        m.show()
+    }
 
     private fun circleButton(t: String, desc: String, color: Int, onClick: () -> Unit) =
         TextView(this).apply {

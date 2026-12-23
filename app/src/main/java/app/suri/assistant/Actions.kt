@@ -22,18 +22,31 @@ import java.util.concurrent.Executors
 object Actions {
     private val pool = Executors.newSingleThreadExecutor()
 
+    /** Topic SURI just offered to search for; a following "yes" runs it. */
+    @Volatile private var pending: String? = null
+
+    /** Understand [text], run it, return what was understood and the reply. */
+    fun process(ctx: Context, text: String): Pair<Cmd, String> {
+        val app = ctx.applicationContext
+        val mem = MemStore.get(app)
+        val cmd = Brain.parse(text, mem.aliases(), pending)
+        pending = if (cmd is Cmd.Unknown) cmd.query else null
+        return cmd to run(app, cmd)
+    }
+
     /** Parse + run off the main thread; [done] is called on a worker thread. */
     fun handle(ctx: Context, text: String, done: (String) -> Unit) {
-        val app = ctx.applicationContext
         pool.execute {
             val reply = try {
-                run(app, Brain.parse(text))
+                process(ctx, text).second
             } catch (e: Throwable) {
                 "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
             }
             done(reply)
         }
     }
+
+    fun resetConversation() { pending = null }
 
     fun run(ctx: Context, cmd: Cmd): String = try {
         exec(ctx, cmd)
@@ -60,7 +73,47 @@ object Actions {
         is Cmd.Weather ->
             if (cmd.place == null) "Which city? Try \"weather in Delhi\"."
             else Web.weather(cmd.place)
-        is Cmd.Ask -> Web.answer(cmd.query)
+        is Cmd.Ask -> Web.search(cmd.query)
+        is Cmd.Unknown ->
+            "I don't have an answer for that yet. Want me to search the web for " +
+                "“${cmd.query}”? Say yes — or teach me with “remember that …”."
+        is Cmd.Remember ->
+            if (MemStore.get(ctx).addFact(cmd.fact)) "Got it — I'll remember: “${cmd.fact}”."
+            else "I already know that."
+        is Cmd.SetName -> {
+            MemStore.get(ctx).setName(cmd.name)
+            "Nice to meet you, ${cmd.name}! 👻"
+        }
+        is Cmd.Forget -> {
+            val n = MemStore.get(ctx).forget(cmd.what)
+            if (n > 0) "Done — I forgot $n thing${if (n == 1) "" else "s"}."
+            else "I don't have anything like that."
+        }
+        Cmd.ListMemory -> {
+            val m = MemStore.get(ctx)
+            val f = m.facts()
+            val a = m.aliases()
+            if (f.isEmpty() && a.isEmpty())
+                "I don't remember anything yet. Tell me: “remember that I like cricket”."
+            else buildString {
+                if (f.isNotEmpty()) {
+                    append("I remember:")
+                    f.forEachIndexed { i, x -> append("\n${i + 1}. $x") }
+                }
+                if (a.isNotEmpty()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Your custom commands:")
+                    a.forEach { (k, v) -> append("\n• “$k” → $v") }
+                }
+            }
+        }
+        is Cmd.Recall ->
+            MemStore.get(ctx).recall(cmd.question)
+                ?: "I don't know that yet. Tell me with “remember that …”."
+        is Cmd.Teach -> {
+            MemStore.get(ctx).addAlias(cmd.trigger, cmd.action)
+            "Okay — when you say “${cmd.trigger}”, I'll do “${cmd.action}”."
+        }
         is Cmd.Browse -> {
             open(ctx, Uri.parse("https://www.google.com/search?q=" + Uri.encode(cmd.query)))
             "Opening Google for \"${cmd.query}\"."

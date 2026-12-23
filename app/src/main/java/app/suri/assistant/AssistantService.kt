@@ -126,8 +126,7 @@ class AssistantService : Service() {
         }
         if (cmd.isBlank()) return true
         ChatStore.add(Msg(true, cmd))
-        val parsed = Brain.parse(cmd)
-        val reply = Actions.run(this, parsed)
+        val (parsed, reply) = Actions.process(this, cmd)
         ChatStore.add(Msg(false, reply))
         speaker.speakAndWait(reply)
         return parsed !is Cmd.Sleep

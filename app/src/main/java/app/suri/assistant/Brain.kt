@@ -28,6 +28,14 @@ sealed class Cmd {
     object Joke : Cmd()
     object Sleep : Cmd()
     data class Say(val text: String) : Cmd()
+    // understanding the user / memory
+    data class Unknown(val query: String) : Cmd()
+    data class Remember(val fact: String) : Cmd()
+    data class SetName(val name: String) : Cmd()
+    data class Forget(val what: String) : Cmd()
+    object ListMemory : Cmd()
+    data class Recall(val question: String) : Cmd()
+    data class Teach(val trigger: String, val action: String) : Cmd()
 }
 
 /** Understands English + Hinglish commands and turns them into [Cmd]. */
@@ -96,9 +104,38 @@ object Brain {
     }
 
     // ---- the parser ---------------------------------------------------------
-    fun parse(raw: String): Cmd {
+    private val YES = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay",
+        "haan", "han", "ha", "haa", "kar do", "karo", "search", "go ahead",
+        "please do", "do it", "search it", "yes please")
+    private val NO = setOf("no", "nope", "nahi", "nahin", "cancel", "dont",
+        "don't", "never mind", "nevermind", "rehne do", "no thanks")
+
+    /**
+     * @param aliases  custom commands the user taught ("party mode" → "torch on")
+     * @param pending  the topic SURI just offered to search for; a "yes" runs it
+     */
+    fun parse(raw: String, aliases: Map<String, String> = emptyMap(),
+              pending: String? = null): Cmd {
+        // teaching needs the commas, so look at the raw text first
+        val rl = raw.lowercase().trim()
+        Regex("^(?:when i say|if i say|jab main kahun)\\s+(.+?)\\s*(?:,|\\bthen\\b|\\bdo\\b|\\brun\\b)\\s+(.+)$")
+            .find(rl)?.let {
+                val trig = norm(it.groupValues[1])
+                val act = it.groupValues[2].trim().trimEnd('.', '!')
+                if (trig.isNotEmpty() && act.isNotEmpty()) return Cmd.Teach(trig, act)
+            }
+        Regex("^teach(?: you)?[: ]+\\s*(.+?)\\s+means\\s+(.+)$").find(rl)?.let {
+            return Cmd.Teach(norm(it.groupValues[1]), it.groupValues[2].trim())
+        }
+
         val t = norm(raw)
         if (t.isEmpty()) return Cmd.Say(HELP)
+
+        if (pending != null) {
+            if (t in YES) return Cmd.Ask(pending)
+            if (t in NO) return Cmd.Say("Okay, no problem.")
+        }
+        if (aliases.isNotEmpty()) aliases[t]?.let { return parse(it) }
         val w = t.split(' ').toSet()
         fun has(vararg k: String) = k.any { it in w }
         val question = Regex("^(?:what|who|why|how|when|where|which|explain|define)\\b")
@@ -125,6 +162,23 @@ object Brain {
                 "how do you do"))
             return Cmd.Say("I'm doing great, thanks for asking! What can I do for you?")
         if (JOKE_WORDS.any { it in w } && t.length < 30) return Cmd.Joke
+
+        // memory: teach SURI things about you
+        Regex("^(?:my name is|call me|mera naam)\\s+(?!kya\\b|kaun\\b|what\\b)(.+?)(?:\\s+hai)?$").find(t)?.let {
+            val n = it.groupValues[1].trim().split(' ')
+                .joinToString(" ") { x -> x.replaceFirstChar { c -> c.uppercase() } }
+            return Cmd.SetName(n)
+        }
+        Regex("^(?:please )?(?:remember|yaad rakho|yaad rakhna|note down)" +
+            "(?: that| this| ki)?\\s+(.+)$").find(t)?.let {
+            return Cmd.Remember(it.groupValues[1].trim())
+        }
+        Regex("^(?:forget|bhool jao|bhul jao)(?: about| the command| that)?\\s+(.+)$")
+            .find(t)?.let { return Cmd.Forget(it.groupValues[1].trim()) }
+        if (t in setOf("what do you remember", "what do you know about me",
+                "what have i told you", "show memory", "show my memory",
+                "what do you remember about me", "what do you know"))
+            return Cmd.ListMemory
 
         // dial
         Regex("^(?:please )?(?:call|dial|phone|ring)\\s+(.+)$").find(t)?.let {
@@ -161,7 +215,7 @@ object Brain {
         }
 
         // brightness
-        if (has("brightness", "brighter", "dimmer") ||
+        if (has("brightness", "brighter", "dimmer", "roshni") ||
             (has("screen") && has("light", "bright", "dim"))) {
             val lvl = when {
                 has("max", "maximum", "full") -> Level.MAX
@@ -186,7 +240,8 @@ object Brain {
                 "(?:current )?time(?: is it)?(?: right)?(?: now)?(?: please)?$")
                 .matches(t) ||
             Regex("^time kya (?:hai|hua hai)$").matches(t) ||
-            t in setOf("kitne baje hain", "kitne baje hai", "samay kya hai"))
+            t in setOf("kitne baje hain", "kitne baje hai", "samay kya hai",
+                "time batao", "samay batao", "abhi time kya hai", "abhi kitne baje hain"))
             return Cmd.Time
         if (Regex("^(?:please )?(?:tell me )?(?:what(?:'s| is)? )?(?:the )?" +
                 "(?:today'?s? )?(?:current )?(?:date|day)(?: is it)?(?: today)?" +
@@ -210,6 +265,13 @@ object Brain {
 
         // maths
         Calc.fromSpeech(t)?.let { return Cmd.Calc(it) }
+
+        // recall what the user told us earlier
+        if (t == "who am i" ||
+            ((has("my", "mera", "meri", "mere")) &&
+                (question || t.startsWith("do you remember") ||
+                    t.startsWith("tell me") || has("kya", "kaun"))))
+            return Cmd.Recall(t)
 
         // phone navigation
         if (t in setOf("back", "go back", "press back", "peeche jao")) return Cmd.Back
@@ -262,7 +324,11 @@ object Brain {
             return Cmd.Ask(q)
         }
 
-        // everything else → look it up
-        return Cmd.Ask(t)
+        Regex("^(.+?)\\s+(?:search karo|search kar do|dhundo|dhoondo)$").find(t)?.let {
+            return Cmd.Ask(it.groupValues[1].trim())
+        }
+
+        // not understood: SURI will offer to search instead of guessing
+        return Cmd.Unknown(topic(t))
     }
 }

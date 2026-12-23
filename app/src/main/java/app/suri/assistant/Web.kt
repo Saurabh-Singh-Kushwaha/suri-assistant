@@ -8,7 +8,8 @@ import java.net.URLEncoder
 
 /**
  * Internet answers with NO API key and NO other app:
- * DuckDuckGo instant answers → Wikipedia summaries; open-meteo weather.
+ * Plain web search (DuckDuckGo results page) and open-meteo weather.
+ * Nothing here runs unless the user asked for it.
  * Parsing is separated from fetching so it can be unit-tested.
  */
 object Web {
@@ -30,58 +31,59 @@ object Web {
         }
     }
 
-    // ---- answers ------------------------------------------------------------
-    fun answer(question: String, fetch: (String) -> String = { u -> get(u) }): String {
-        val topic = Brain.topic(question)
-        var failures = 0
-        try {
-            parseDdg(fetch("https://api.duckduckgo.com/?q=${enc(topic)}" +
-                "&format=json&no_html=1&skip_disambig=1&t=suri"))?.let { return it }
-        } catch (e: IOException) { failures++ }
-        try {
-            parseWiki(fetch("https://en.wikipedia.org/w/api.php?action=query" +
-                "&generator=search&gsrsearch=${enc(topic)}&gsrlimit=3" +
-                "&prop=extracts&exintro=1&explaintext=1&exsentences=3" +
-                "&exlimit=max&format=json&utf8=1"))?.let { return it }
-        } catch (e: IOException) { failures++ }
-        if (failures >= 2) return OFFLINE
-        return "I couldn't find a clear answer for \"$topic\". " +
-            "Say \"google $topic\" and I'll open it in your browser."
+    // ---- web search (only when the user asks, or says yes to SURI's offer) -----
+    data class Hit(val title: String, val snippet: String, val url: String)
+
+    fun search(query: String, fetch: (String) -> String = { u -> get(u) }): String {
+        val q = query.trim()
+        val html = try {
+            fetch("https://html.duckduckgo.com/html/?q=${enc(q)}&kl=in-en")
+        } catch (e: IOException) {
+            return OFFLINE
+        }
+        val hits = parseResults(html)
+        if (hits.isEmpty()) {
+            return "I couldn't get search results (the search site may be blocking apps). " +
+                "Say \"google $q\" and I'll open them in your browser."
+        }
+        val sb = StringBuilder("Here's what I found for “$q”:")
+        hits.take(3).forEachIndexed { i, h ->
+            sb.append("\n\n${i + 1}. ${h.title}")
+            if (h.snippet.isNotBlank()) sb.append("\n${shorten(h.snippet, 220)}")
+            sb.append("\n${h.url}")
+        }
+        return sb.toString()
     }
 
-    fun parseDdg(json: String): String? {
-        val o = JSONObject(json)
-        val ans = o.opt("Answer")
-        if (ans is String && ans.isNotBlank()) return ans.trim()
-        val abs = o.optString("AbstractText").trim()
-        if (abs.isNotEmpty()) {
-            val src = o.optString("AbstractSource").trim()
-            val url = o.optString("AbstractURL").trim()
-            return shorten(abs) + if (src.isNotEmpty())
-                "\n\nSource: $src" + (if (url.isNotEmpty()) " — $url" else "") else ""
-        }
-        val def = o.optString("Definition").trim()
-        if (def.isNotEmpty()) return shorten(def)
-        return null
+    private fun clean(s: String): String =
+        s.replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'")
+            .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&nbsp;", " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun realUrl(href: String): String {
+        var h = href.replace("&amp;", "&")
+        if (h.startsWith("//")) h = "https:$h"
+        val m = Regex("[?&]uddg=([^&]+)").find(h)
+        return if (m != null) java.net.URLDecoder.decode(m.groupValues[1], "UTF-8") else h
     }
 
-    fun parseWiki(json: String): String? {
-        val pages = JSONObject(json).optJSONObject("query")
-            ?.optJSONObject("pages") ?: return null
-        var bestIdx = Int.MAX_VALUE
-        var title = ""
-        var extract = ""
-        val keys = pages.keys()
-        while (keys.hasNext()) {
-            val p = pages.optJSONObject(keys.next()) ?: continue
-            val ex = p.optString("extract").trim()
-            if (ex.isEmpty()) continue
-            val idx = p.optInt("index", Int.MAX_VALUE - 1)
-            if (idx < bestIdx) { bestIdx = idx; title = p.optString("title"); extract = ex }
+    fun parseResults(html: String): List<Hit> {
+        val link = Regex("class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>",
+            RegexOption.DOT_MATCHES_ALL)
+        val matches = link.findAll(html).toList()
+        val out = ArrayList<Hit>()
+        for ((i, m) in matches.withIndex()) {
+            val end = if (i + 1 < matches.size) matches[i + 1].range.first else html.length
+            val chunk = html.substring(m.range.last, end)
+            val snip = Regex("class=\"result__snippet\"[^>]*>(.*?)</a>",
+                RegexOption.DOT_MATCHES_ALL).find(chunk)?.groupValues?.get(1) ?: ""
+            val title = clean(m.groupValues[2])
+            val url = realUrl(m.groupValues[1])
+            if (title.isNotEmpty() && url.startsWith("http") && !url.contains("duckduckgo.com/y.js"))
+                out.add(Hit(title, clean(snip), url))
         }
-        if (extract.isEmpty()) return null
-        return shorten(extract) + "\n\nSource: Wikipedia — https://en.wikipedia.org/wiki/" +
-            title.replace(' ', '_')
+        return out
     }
 
     fun shorten(s: String, max: Int = 420): String {

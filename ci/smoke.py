@@ -130,8 +130,41 @@ check("torch on", r"Torch on|can't find a flash|no camera")
 check("torch off", r"Torch off|can't find a flash|no camera")
 check("open settings", r"Opening Settings", returns=True)
 check("tell me a joke", r"ghosts lie|didn't laugh|therapy|Boo-berries")
-check("who is Albert Einstein", r"physicist", 40)           # internet (Wikipedia/DDG)
+check("remember that my favourite colour is blue", r"Got it")
+check("what is my favourite colour", r"Your favourite colour is blue")
+check("when I say my number, 6 times 7", r"my number.*6 times 7")
+check("my number", r"6 × 7 = 42")                          # custom command works
+check("what do you remember", r"I remember:")
+check("who is Albert Einstein", r"Want me to search the web")   # offers, no auto-search
+check("yes", r"Here.s what I found|couldn.t get search results|can.t reach the internet", 45)
 check("weather in Delhi", r"Delhi.*°C", 40)                  # internet
+check("forget everything", r"forgot")
+
+# New chat: history disappears, fresh greeting appears
+try:
+    root = dump()
+    btn = find(root, **{"content-desc": "New chat"})
+    assert btn is not None, "New chat button missing"
+    x, y = center(btn); adb("input", "tap", str(x), str(y))
+    got = wait_for(r"New chat 👻", 10)
+    ts = texts(dump())
+    assert not any("6 × 7 = 42" in t for t in ts), "old messages still on screen"
+    print("PASS  new chat clears history        ->", got[:60])
+except Exception as e:
+    fails.append("new chat"); print("FAIL  new chat ->", e)
+
+# the ⋮ menu opens and has the voice items
+try:
+    root = dump()
+    btn = find(root, **{"content-desc": "More options"})
+    assert btn is not None, "menu button missing"
+    x, y = center(btn); adb("input", "tap", str(x), str(y)); time.sleep(1)
+    ts = texts(dump())
+    assert any("Change voice" in t for t in ts) and any("Voice: deeper" in t for t in ts), ts
+    print("PASS  voice menu present")
+    adb("input", "keyevent", "4")
+except Exception as e:
+    fails.append("menu"); print("FAIL  menu ->", e)
 
 crash = adb("logcat", "-d", "-b", "crash")
 if "FATAL EXCEPTION" in crash:

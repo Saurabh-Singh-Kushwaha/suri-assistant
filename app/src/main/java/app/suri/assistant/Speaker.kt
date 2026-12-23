@@ -7,8 +7,13 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Text-to-speech that queues until the engine is ready. */
+/** Text-to-speech that queues until the engine is ready.
+ *  Default voice is deliberately deep and a little slow (pitch 0.7). */
 class Speaker(ctx: Context) {
+    private val prefs = ctx.applicationContext
+        .getSharedPreferences("suri_voice", Context.MODE_PRIVATE)
+    @Volatile private var pitch = prefs.getFloat("pitch", 0.7f)
+    @Volatile private var rate = prefs.getFloat("rate", 0.9f)
     private var tts: TextToSpeech? = null
     @Volatile private var ready = false
     @Volatile private var failed = false
@@ -25,6 +30,12 @@ class Speaker(ctx: Context) {
                     if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
                         t.setLanguage(Locale.getDefault())
                     }
+                    try {
+                        val saved = prefs.getString("voice", null)
+                        if (saved != null) {
+                            t.voices?.firstOrNull { it.name == saved }?.let { t.voice = it }
+                        }
+                    } catch (e: Exception) { /* keep the default voice */ }
                     t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(id: String?) {}
                         override fun onDone(id: String?) { latch?.countDown() }
@@ -74,7 +85,40 @@ class Speaker(ctx: Context) {
         l.await(maxMs, TimeUnit.MILLISECONDS)
     }
 
+    // ---- voice settings (saved) ------------------------------------------------------
+    private fun englishVoices() = try {
+        tts?.voices?.filter { it.locale.language == "en" || it.locale.language == "hi" }
+            ?.sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.name }))
+            ?: emptyList()
+    } catch (e: Exception) { emptyList() }
+
+    /** Cycle to the next installed voice and say a sample. Returns a label. */
+    fun nextVoice(): String {
+        val t = tts ?: return "Voice engine isn't ready yet."
+        val vs = englishVoices()
+        if (vs.isEmpty()) return "No other voices are installed on this phone."
+        val cur = try { t.voice?.name } catch (e: Exception) { null }
+        val next = vs[(vs.indexOfFirst { it.name == cur } + 1).mod(vs.size)]
+        t.voice = next
+        prefs.edit().putString("voice", next.name).apply()
+        say("I am SURI. How does this voice sound?")
+        return "Voice ${vs.indexOf(next) + 1} of ${vs.size} (${next.name})"
+    }
+
+    fun deeper(): String { setPitch(pitch - 0.1f); return describePitch() }
+    fun higher(): String { setPitch(pitch + 0.1f); return describePitch() }
+
+    private fun setPitch(p: Float) {
+        pitch = p.coerceIn(0.4f, 1.4f)
+        prefs.edit().putFloat("pitch", pitch).apply()
+        say("I am SURI. How does this voice sound?")
+    }
+
+    private fun describePitch() = "Voice pitch %.1f (lower = deeper)".format(pitch)
+
     private fun say(s: String) {
+        tts?.setPitch(pitch)
+        tts?.setSpeechRate(rate)
         tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "suri-" + System.nanoTime())
     }
 
