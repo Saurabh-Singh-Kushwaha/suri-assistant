@@ -344,9 +344,11 @@ object Actions {
 
     /** If SURI is the app on screen, step back to whatever was behind it. */
     private fun leaveSuri(svc: AssistantAccessibilityService) {
-        if (svc.suriInFront()) {
+        // first Back may only close the keyboard, so retry until SURI is really gone
+        repeat(3) {
+            if (!svc.suriInFront()) return
             svc.performGlobalAction(AssistantAccessibilityService.BACK)
-            Thread.sleep(1100)
+            Thread.sleep(1000)
         }
     }
 
@@ -356,6 +358,7 @@ object Actions {
         val snap = svc.snapshot()
             ?: return@screenOr L("I can't read this screen (some apps block it).",
                 "Yeh screen padh nahi pa raha (kuch apps rokte hain).")
+        if (snap.pkg == svc.packageName) return@screenOr ownScreen()
         val colorOf: (Elem) -> String? =
             if (tg.color != null) (svc.colorLookup(snap) ?: { _ -> tg.color }) else { _ -> null }
         when (val p = ScreenLogic.resolve(snap.elems, tg, snap.w, snap.h, colorOf)) {
@@ -375,6 +378,7 @@ object Actions {
     private fun doClick(tg: Target, long: Boolean): String = screenOr { svc ->
         leaveSuri(svc)
         val snap = svc.snapshot() ?: return@screenOr L("I can't read this screen.", "Screen padh nahi pa raha.")
+        if (snap.pkg == svc.packageName) return@screenOr ownScreen()
         val colorOf: (Elem) -> String? =
             if (tg.color != null) (svc.colorLookup(snap) ?: { _ -> tg.color }) else { _ -> null }
         when (val p = ScreenLogic.resolve(snap.elems, tg, snap.w, snap.h, colorOf)) {
@@ -391,10 +395,15 @@ object Actions {
                 if (long) "“$label” ko dabaye rakha.|“$label” long press kar diya." else "“$label” daba diya.|“$label” par tap kar diya.|Ho gaya — “$label” dab gaya.")
         else L("I found “$label” but the tap didn't go through.", "“$label” mila par tap nahi ho paya.")
 
+    private fun ownScreen() = L(
+        "I'm the one on screen right now — open the app you want me to use, then ask again.",
+        "Abhi mera hi screen khula hai — jis app me kaam karna hai use kholo, phir bolo.")
+
     private fun readScreen(svc: AssistantAccessibilityService): String {
         leaveSuri(svc)
         val snap = svc.snapshot()
             ?: return L("I can't read this screen (some apps block it).", "Yeh screen padh nahi pa raha.")
+        if (snap.pkg == svc.packageName) return ownScreen()
         val labels = snap.elems.map { it.label }.filter { it.isNotBlank() }.distinct()
         if (labels.isEmpty()) return L("I can see the screen but nothing with text on it.",
             "Screen dikh rahi hai par koi text nahi hai.")
