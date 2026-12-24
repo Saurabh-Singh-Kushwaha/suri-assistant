@@ -16,7 +16,9 @@ class ChatsTest {
         assertTrue(c.list().isNotEmpty())
         c.add(first, Msg(true, "Plan my Delhi trip please"))
         assertEquals("Plan my Delhi trip please", c.active().title)
+        Thread.sleep(5)                                       // distinct timestamps
         val second = c.newChat()
+        Thread.sleep(5)
         assertFalse(second.id == first)
         c.add(second.id, Msg(true, "Write a website"))
         assertEquals(2, c.list().size)
