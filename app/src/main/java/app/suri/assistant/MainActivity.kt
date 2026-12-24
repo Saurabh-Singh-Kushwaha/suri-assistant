@@ -98,6 +98,10 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(4), dp(12), dp(8))
         }
         scroll = ScrollView(this).apply { addView(list); isVerticalScrollBarEnabled = false }
+        // whenever the chat grows (new bubble laid out), stick to the newest message
+        list.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top > oldBottom - oldTop) scroll.post { scroll.scrollTo(0, list.height) }
+        }
         root.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -374,7 +378,7 @@ class MainActivity : Activity() {
     }
 
     // NOT fullScroll(): it moves keyboard focus onto the newest (selectable) bubble
-    private fun scrollDown() { scroll.post { scroll.smoothScrollTo(0, list.height) } }
+    private fun scrollDown() { scroll.post { scroll.scrollTo(0, list.height) } }
 
     private fun setStatus(s: String, color: Int = Ui.MINT) {
         status.text = "● $s"; status.setTextColor(color)
