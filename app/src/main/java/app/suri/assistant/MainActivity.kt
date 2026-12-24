@@ -102,6 +102,10 @@ class MainActivity : Activity() {
         list.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top > oldBottom - oldTop) scroll.post { scroll.scrollTo(0, list.height) }
         }
+        // keyboard opening/closing or the app coming back also resizes the viewport
+        scroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) scroll.post { scroll.scrollTo(0, list.height) }
+        }
         root.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -293,6 +297,7 @@ class MainActivity : Activity() {
         list.removeAllViews()
         for (m in ChatStore.all()) addBubble(m)
         ChatStore.listen(onMsg)
+        ui.postDelayed({ scroll.scrollTo(0, list.height) }, 300)
     }
 
     override fun onStop() {
